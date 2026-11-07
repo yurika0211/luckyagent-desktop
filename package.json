@@ -1,0 +1,14 @@
+{
+  "name": "luckyagent-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Tauri window shell for the existing LuckyAgent web GUI. M0 loads a placeholder only.",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "check": "cargo check --locked --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.4"
+  }
+}

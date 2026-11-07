@@ -29,3 +29,38 @@ LuckyAgent 的桌面窗口壳。
 Tauri 2。Rust 侧管进程和窗口，WebView 加载本机 GUI。
 
 规划与分期见 Issues。
+
+## 当前进度：M0
+
+窗口能开能关，加载 `ui/index.html` 占位页。没有连接 Agent，没有拉起 `lh`。
+
+核对过的外部事实，留给 M1 / M2，不在这一阶段使用：
+
+- `lh serve` 默认听 `server.addr`，本机是 `127.0.0.1:9090`，只绑回环地址
+- 健康检查是 `GET /api/v1/health/live`，不需要 API key
+- 网页 GUI 不由 `lh` 提供。`lucky-agent` 已在 `3ffaec8` 把 `UI/GUI` 移出主仓，目前没有一个稳定的本机入口 URL
+
+## 依赖
+
+Linux 上 Tauri 2 用系统 WebView，需要 GTK 3 和 WebKitGTK 4.1：
+
+```sh
+sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+```
+
+另外需要 Rust stable 和 Node。`npm run dev` 用 `@tauri-apps/cli`，CI 只跑 `cargo check`，不需要 Node。
+
+## 运行
+
+```sh
+npm install
+npm run dev
+```
+
+只检查能不能编译：
+
+```sh
+cargo check --locked --manifest-path src-tauri/Cargo.toml
+```
+
+关掉窗口后进程退出。M0 不启动、也不附着任何 `lh`。
