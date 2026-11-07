@@ -2,7 +2,7 @@
   "name": "luckyagent-desktop",
   "private": true,
   "version": "0.1.0",
-  "description": "Tauri window shell for the existing LuckyAgent web GUI. M0 loads a placeholder only.",
+  "description": "Tauri window shell for the existing LuckyAgent web GUI. M1 finds or starts lh serve and still loads the placeholder.",
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",

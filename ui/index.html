@@ -11,9 +11,30 @@
       <p class="mark">LuckyAgent</p>
       <h1>桌面窗口已打开</h1>
       <p>
-        这是占位页。窗口壳还没有连接 Agent，也没有加载网页 GUI。
+        这是占位页。窗口还没有加载网页 GUI。
         聊天、技能、记忆图、网关仍由现有网页 GUI 提供，后续阶段再装进来。
       </p>
+      <section id="lh-status" class="status" hidden>
+        <h2 id="lh-message">正在检查本机 lh</h2>
+        <pre id="lh-log" hidden></pre>
+      </section>
     </main>
+    <script>
+      window.setLhStatus = function (status) {
+        var box = document.getElementById("lh-status");
+        var message = document.getElementById("lh-message");
+        var log = document.getElementById("lh-log");
+        if (!box || !message || !log || !status) return;
+        box.hidden = false;
+        message.textContent = status.message || "lh 状态未知";
+        if (status.log) {
+          log.hidden = false;
+          log.textContent = status.log;
+        } else {
+          log.hidden = true;
+          log.textContent = "";
+        }
+      };
+    </script>
   </body>
 </html>
