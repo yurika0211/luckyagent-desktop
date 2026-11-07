@@ -30,9 +30,39 @@ Tauri 2。Rust 侧管进程和窗口，WebView 加载本机 GUI。
 
 规划与分期见 Issues。
 
-## 当前进度：M2
+## 当前进度：M3
 
-窗口加载 `web/` 里的网页 GUI。开发时地址是 `http://127.0.0.1:5173`，打包后读 `web/dist`。不打开 `http://127.0.0.1:9090/` 当页面。`lh` 仍只提供 API。
+Linux 安装包是一个 `.deb`。包里只有窗口和网页 GUI，**不含 `lh`，不含模型，也没有自动更新**。没装开发依赖的机器先装运行库，再装这个包。本机已有的 `lh` 负责 Agent。
+
+窗口开发时地址是 `http://127.0.0.1:5173`，安装包里读 `web/dist`。不打开 `http://127.0.0.1:9090/` 当页面。`lh` 仍只提供 API。
+
+## 安装（没有 Rust / Node 的机器）
+
+运行库，不是 `-dev`：
+
+```sh
+sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2
+```
+
+先在本机装好 LuckyAgent 的 `lh`。这个包不带它。窗口按这个顺序找：`lh_path`，环境变量 `LUCKYAGENT_LH`，`$HOME/.local/share/luckyagent/lh`，再是 `PATH` 上的 `lh`。默认 API 是 `127.0.0.1:9090`。找不到 `lh` 时窗口仍会打开，页面上显示连不上。
+
+`.deb` 在 `main` 的 Actions 里，job 名 `linux-package`，产物名 `luckyagent-linux-deb`。文件是 `src-tauri/target/release/bundle/deb/LuckyAgent_0.1.0_amd64.deb`。不发 GitHub Release。
+
+```sh
+sudo apt-get install -y ./LuckyAgent_0.1.0_amd64.deb
+```
+
+装好后从桌面项或 `/usr/bin/luckyagent-desktop` 打开。已经在跑的本机 `lh` 会被附着；没有的话，窗口自己在回环地址上拉起一个。
+
+有 WebKit 开发库的机器也可以自己打这个包：
+
+```sh
+npm ci --prefix web
+npm ci
+npx tauri build --bundles deb
+```
+
+这台机器没有 sudo，也没有 `libwebkit2gtk-4.1-dev`，所以没有在本地跑 `tauri build`，也没有装这个 `.deb`。图形和安装包由 CI 验证。
 
 GUI 来自 lucky-agent `6eb1d4d` 的 `UI/GUI`。没有带回 TUI、Electron 壳，也没有 `ensure-server.mjs`（那个脚本会把服务绑到 `0.0.0.0`）。
 
@@ -74,7 +104,7 @@ cargo test --locked --manifest-path lh-host/Cargo.toml
 
 ## 依赖
 
-Linux 上 Tauri 2 用系统 WebView，需要 GTK 3 和 WebKitGTK 4.1：
+开发机上 Tauri 2 还需要编译用的库。安装包的用户只装上面的运行库：
 
 ```sh
 sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf

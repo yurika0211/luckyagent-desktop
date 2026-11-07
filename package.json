@@ -2,10 +2,11 @@
   "name": "luckyagent-desktop",
   "private": true,
   "version": "0.1.0",
-  "description": "Tauri window shell for the existing LuckyAgent web GUI. M2 loads the Vite GUI and finds or starts lh serve.",
+  "description": "Tauri window shell for the existing LuckyAgent web GUI. M3 builds a Linux deb that does not bundle lh.",
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
+    "build:deb": "tauri build --bundles deb",
     "check": "cargo check --locked --manifest-path src-tauri/Cargo.toml",
     "web:dev": "npm run dev --prefix web",
     "web:build": "npm run build --prefix web",
