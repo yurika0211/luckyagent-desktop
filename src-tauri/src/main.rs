@@ -98,7 +98,7 @@ fn push_status<R: tauri::Runtime>(app: &tauri::App<R>, message: &str, log_tail: 
     eval_status(&window, message, log_tail);
 }
 
-fn replay_status(window: &WebviewWindow) {
+fn replay_status<R: tauri::Runtime>(window: &WebviewWindow<R>) {
     let Some(state) = window.try_state::<HostState>() else {
         return;
     };
@@ -111,7 +111,7 @@ fn replay_status(window: &WebviewWindow) {
     eval_status(window, &status.message, &status.log);
 }
 
-fn eval_status(window: &WebviewWindow, message: &str, log_tail: &str) {
+fn eval_status<R: tauri::Runtime>(window: &WebviewWindow<R>, message: &str, log_tail: &str) {
     let payload = serde_json::json!({
         "message": message,
         "log": log_tail,
