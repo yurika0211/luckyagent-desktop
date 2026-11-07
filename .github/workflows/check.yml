@@ -10,10 +10,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: system deps for tauri
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - name: build web gui
+        run: |
+          npm ci --prefix web
+          npm run build --prefix web
       - name: cargo check
         working-directory: src-tauri
         run: cargo check --locked
@@ -25,3 +34,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: cargo test lh-host
         run: cargo test --locked --manifest-path lh-host/Cargo.toml
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: typecheck and build
+        run: |
+          npm ci --prefix web
+          node -e "const fs=require('fs'); const t=fs.readFileSync('web/vite.config.mts','utf8'); if (!/host:\\s*'127\\.0\\.0\\.1'/.test(t)) { console.error('vite host is not 127.0.0.1'); process.exit(1); } if (fs.existsSync('web/scripts/ensure-server.mjs')) { console.error('ensure-server.mjs must stay absent'); process.exit(1); }"
+          npm run typecheck --prefix web
+          npm run build --prefix web

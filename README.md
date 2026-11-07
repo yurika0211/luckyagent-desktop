@@ -30,9 +30,17 @@ Tauri 2。Rust 侧管进程和窗口，WebView 加载本机 GUI。
 
 规划与分期见 Issues。
 
-## 当前进度：M1
+## 当前进度：M2
 
-窗口仍加载 `ui/index.html` 占位页，并在页上显示 `lh` 的附着、拉起或失败原因。还没有网页 GUI。M2 的入口 URL 仍然未知，窗口不会打开 `http://127.0.0.1:9090/`。
+窗口加载 `web/` 里的网页 GUI。开发时地址是 `http://127.0.0.1:5173`，打包后读 `web/dist`。不打开 `http://127.0.0.1:9090/` 当页面。`lh` 仍只提供 API。
+
+GUI 来自 lucky-agent `6eb1d4d` 的 `UI/GUI`。没有带回 TUI、Electron 壳，也没有 `ensure-server.mjs`（那个脚本会把服务绑到 `0.0.0.0`）。
+
+页面默认 API 基址是 `http://127.0.0.1:9090`。窗口在页面开始加载时写入 `window.luckyDesktop.apiBase`，指向这次附着或拉起的回环地址。不注入 API key。Vite 把 `/api` 和 `/lh-api` 代理到 `http://127.0.0.1:9090`，WebSocket 走页面上的 API 基址。`server.host` 固定 `127.0.0.1`。
+
+`setLhStatus` 在 GUI 页上不存在，壳上的 eval 先判断再调用，不会再画一层状态条。
+
+本机没装 `libwebkit2gtk-4.1-dev`，也没有 sudo，所以窗口本身没有在这台机器上弹出来验证。
 
 启动顺序：
 
@@ -77,14 +85,18 @@ sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicat
 ## 运行
 
 ```sh
-npm install
+npm ci --prefix web
 npm run dev
 ```
 
-只检查能不能编译：
+`npm run dev` 会先起 Vite 再开窗口。这台机器没有 WebKit，不要用它验证窗口。
+
+只检查网页：
 
 ```sh
-cargo check --locked --manifest-path src-tauri/Cargo.toml
+npm ci --prefix web
+npm run typecheck --prefix web
+npm run build --prefix web
 ```
 
 关掉窗口后，只有这次由窗口拉起的 `lh` 会被停掉。已经在跑、被附着上的 `lh` 会留着。

@@ -14,23 +14,27 @@ struct StatusText {
 struct HostState {
     session: Mutex<Option<Session>>,
     status: Mutex<Option<StatusText>>,
+    api_base: Mutex<Option<String>>,
 }
 
 fn main() {
     let host = HostState {
         session: Mutex::new(None),
         status: Mutex::new(None),
+        api_base: Mutex::new(None),
     };
     tauri::Builder::default()
         .manage(host)
         .on_page_load(|webview, payload| {
-            if payload.event() != tauri::webview::PageLoadEvent::Finished {
-                return;
-            }
             let Some(window) = webview.app_handle().get_webview_window(webview.label()) else {
                 return;
             };
-            replay_status(&window);
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                inject_bridge(&window);
+            }
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                replay_status(&window);
+            }
         })
         .setup(|app| {
             let env = ProcessEnv;
@@ -45,6 +49,10 @@ fn main() {
             match lh_host::start(&config, &env) {
                 Ok(session) => {
                     let text = status_line(&session);
+                    let base = format!("http://{}:{}", session.bind(), session.port());
+                    if let Ok(mut slot) = app.state::<HostState>().api_base.lock() {
+                        *slot = Some(base);
+                    }
                     push_status(app, &text, "");
                     if let Ok(mut slot) = app.state::<HostState>().session.lock() {
                         *slot = Some(session);
@@ -109,6 +117,23 @@ fn replay_status<R: tauri::Runtime>(window: &WebviewWindow<R>) {
         return;
     };
     eval_status(window, &status.message, &status.log);
+}
+
+fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {
+    let Some(state) = window.try_state::<HostState>() else {
+        return;
+    };
+    let Ok(slot) = state.api_base.lock() else {
+        return;
+    };
+    let Some(base) = slot.as_ref() else {
+        return;
+    };
+    let script = format!(
+        "window.luckyDesktop = {{ platform: 'tauri', apiBase: {}, isElectron: false }};",
+        serde_json::to_string(base).unwrap_or_else(|_| "\"http://127.0.0.1:9090\"".to_string())
+    );
+    let _ = window.eval(script);
 }
 
 fn eval_status<R: tauri::Runtime>(window: &WebviewWindow<R>, message: &str, log_tail: &str) {

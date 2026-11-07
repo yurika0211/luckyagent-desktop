@@ -4,21 +4,24 @@
   "version": "0.1.0",
   "identifier": "asia.shiokou.luckyagent.desktop",
   "build": {
-    "frontendDist": "../ui"
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeDevCommand": "npm run dev --prefix web",
+    "frontendDist": "../web/dist",
+    "beforeBuildCommand": "npm run build --prefix web"
   },
   "app": {
     "windows": [
       {
-        "title": "LuckyAgent",
-        "width": 1100,
-        "height": 760,
-        "minWidth": 800,
-        "minHeight": 560,
+        "title": "LuckyAgent Dashboard",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 960,
+        "minHeight": 640,
         "resizable": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
+      "csp": "default-src 'self' http://127.0.0.1:* tauri: asset:; script-src 'self' 'unsafe-eval' http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:*; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*; font-src 'self' data:"
     }
   },
   "bundle": {
