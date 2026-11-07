@@ -813,7 +813,24 @@ time.sleep(30)
         }
         let occupier = thread::spawn(move || {
             let listener = TcpListener::bind(("127.0.0.1", first)).unwrap();
-            let _ = listener.accept();
+            let _ = listener.set_nonblocking(true);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let mut accepted = false;
+            while Instant::now() < deadline && !accepted {
+                match listener.accept() {
+                    Ok((mut sock, _)) => {
+                        accepted = true;
+                        let _ = sock.set_read_timeout(Some(Duration::from_millis(100)));
+                        let mut buf = [0_u8; 128];
+                        let _ = sock.read(&mut buf);
+                        let _ = sock.write_all(b"HTTP/1.1 500 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
         });
         thread::sleep(Duration::from_millis(30));
         let dir = scratch();
@@ -835,7 +852,7 @@ time.sleep(30)
         assert!(recorded.contains(&format!("serve --addr 127.0.0.1:{second}")), "{recorded}");
         assert!(!recorded.contains(&format!("127.0.0.1:{first}")), "{recorded}");
         stop(&mut session);
-        drop(occupier);
+        occupier.join().unwrap();
     }
 
     #[test]
@@ -846,12 +863,12 @@ time.sleep(30)
         let server = thread::spawn(move || {
             let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
             let _ = listener.set_nonblocking(true);
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while Instant::now() < deadline {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline && *hits2.lock().unwrap() < 2 {
                 match listener.accept() {
                     Ok((mut sock, _)) => {
                         *hits2.lock().unwrap() += 1;
-                        let _ = sock.set_read_timeout(Some(Duration::from_millis(300)));
+                        let _ = sock.set_read_timeout(Some(Duration::from_millis(200)));
                         let mut buf = [0_u8; 256];
                         let _ = sock.read(&mut buf);
                         let body = b"{\"status\":\"healthy\"}";
@@ -863,7 +880,7 @@ time.sleep(30)
                         let _ = sock.write_all(body);
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(20));
+                        thread::sleep(Duration::from_millis(10));
                     }
                     Err(_) => break,
                 }
@@ -895,22 +912,47 @@ time.sleep(30)
 
     #[test]
     fn twenty_tries_then_error() {
-        // Bind 20 consecutive ports so every probe is Occupied (listener accepts nothing in time? 
-        // A listener that does not accept still completes TCP handshake... actually accept is not
-        // required for connect() to succeed. connect() succeeds once listen() is up.
-        // Then our GET times out or gets no HTTP → Occupied.
         let start_port = unused_loopback_port();
-        // unused_loopback_port released the port. Pick a high range and bind 20.
         let base: u16 = 21000 + (start_port % 1000);
         let base = if (base..base.saturating_add(PORT_TRIES)).contains(&9090) {
             22000
         } else {
             base
         };
-        let mut listeners = Vec::new();
-        for port in base..base + PORT_TRIES {
-            listeners.push(TcpListener::bind(("127.0.0.1", port)).expect("bind range"));
-        }
+        // Reply at once with a non-200 so each probe is Occupied without the read timeout.
+        let ports: Vec<u16> = (base..base + PORT_TRIES).collect();
+        let servers: Vec<_> = ports
+            .into_iter()
+            .map(|port| {
+                thread::spawn(move || {
+                    let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind range");
+                    let _ = listener.set_nonblocking(true);
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    while Instant::now() < deadline {
+                        match listener.accept() {
+                            Ok((mut sock, _)) => {
+                                let _ = sock.set_read_timeout(Some(Duration::from_millis(100)));
+                                let mut buf = [0_u8; 256];
+                                let _ = sock.read(&mut buf);
+                                let body = b"no";
+                                let resp = format!(
+                                    "HTTP/1.1 500 No\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                    body.len()
+                                );
+                                let _ = sock.write_all(resp.as_bytes());
+                                let _ = sock.write_all(body);
+                                return;
+                            }
+                            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                                thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(_) => return,
+                        }
+                    }
+                })
+            })
+            .collect();
+        thread::sleep(Duration::from_millis(30));
         let dir = scratch();
         let script = dir.join("lh");
         write_exec(&script, "#!/bin/sh\necho no\n");
@@ -924,12 +966,16 @@ time.sleep(30)
             bind_addr: "127.0.0.1".into(),
             start_port: base,
         };
+        let started = Instant::now();
         let err = match start(&config, &env) {
             Err(err) => err,
             Ok(_) => panic!("expected port scan to fail"),
         };
         assert!(err.message.contains("20"));
-        drop(listeners);
+        assert!(started.elapsed() < Duration::from_secs(5), "port scan took too long");
+        for handle in servers {
+            handle.join().unwrap();
+        }
     }
 
     #[test]
