@@ -4,18 +4,34 @@
 use std::sync::Mutex;
 
 use lh_host::{ProcessEnv, Session, SessionKind};
-use tauri::{Manager, RunEvent};
+use tauri::{Manager, RunEvent, WebviewWindow};
+
+struct StatusText {
+    message: String,
+    log: String,
+}
 
 struct HostState {
     session: Mutex<Option<Session>>,
+    status: Mutex<Option<StatusText>>,
 }
 
 fn main() {
     let host = HostState {
         session: Mutex::new(None),
+        status: Mutex::new(None),
     };
     tauri::Builder::default()
         .manage(host)
+        .on_page_load(|webview, payload| {
+            if payload.event() != tauri::webview::PageLoadEvent::Finished {
+                return;
+            }
+            let Some(window) = webview.app_handle().get_webview_window(webview.label()) else {
+                return;
+            };
+            replay_status(&window);
+        })
         .setup(|app| {
             let env = ProcessEnv;
             let path = lh_host::config_path(&env);
@@ -65,15 +81,46 @@ fn status_line(session: &Session) -> String {
     }
 }
 
+fn store_status<R: tauri::Runtime>(app: &tauri::App<R>, message: &str, log_tail: &str) {
+    if let Ok(mut slot) = app.state::<HostState>().status.lock() {
+        *slot = Some(StatusText {
+            message: message.to_string(),
+            log: log_tail.to_string(),
+        });
+    }
+}
+
 fn push_status<R: tauri::Runtime>(app: &tauri::App<R>, message: &str, log_tail: &str) {
+    store_status(app, message, log_tail);
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
+    eval_status(&window, message, log_tail);
+}
+
+fn replay_status(window: &WebviewWindow) {
+    let Some(state) = window.try_state::<HostState>() else {
+        return;
+    };
+    let Ok(slot) = state.status.lock() else {
+        return;
+    };
+    let Some(status) = slot.as_ref() else {
+        return;
+    };
+    eval_status(window, &status.message, &status.log);
+}
+
+fn eval_status(window: &WebviewWindow, message: &str, log_tail: &str) {
     let payload = serde_json::json!({
         "message": message,
         "log": log_tail,
     })
     .to_string();
-    let script = format!("window.setLhStatus({payload})");
-    let _ = window.eval(&script);
+    // setLhStatus lives at the bottom of the placeholder. A Finished page load
+    // replays this if the first eval ran before that script.
+    let script = format!(
+        "if (window.setLhStatus) window.setLhStatus({payload})"
+    );
+    let _ = window.eval(script);
 }
