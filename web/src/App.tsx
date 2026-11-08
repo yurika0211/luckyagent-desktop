@@ -90,10 +90,10 @@ const HISTORY_PAGE = 60;
 const COMPOSER_MAX_HEIGHT = 260;
 
 const SUGGESTIONS = [
-  'Summarize what this session has done so far',
-  'Which tools are available right now?',
-  'Check the gateway status and report failures',
-  'Explain the current runtime configuration',
+  '总结这个会话到现在做了什么',
+  '现在有哪些工具可用？',
+  '看一下渠道状态，有失败就告诉我',
+  '解释当前的运行配置',
 ];
 
 /* ---------------------------------------------------------------- icons */
@@ -486,34 +486,34 @@ function formatValue(value: unknown): string {
 function preview(value: unknown, max = 260): string {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   const clean = (text || '').trim();
-  if (!clean) return 'No output';
+  if (!clean) return '没有输出';
   return clean.length > max ? `${clean.slice(0, max - 3)}...` : clean;
 }
 
 function sessionAge(value?: string): string {
-  if (!value) return 'unknown';
+  if (!value) return '时间未知';
   const time = new Date(value).getTime();
-  if (!Number.isFinite(time)) return 'unknown';
+  if (!Number.isFinite(time)) return '时间未知';
   const hours = Math.max(0, (Date.now() - time) / 36e5);
-  if (hours < 1) return 'now';
-  if (hours < 24) return `${Math.floor(hours)}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+  if (hours < 1) return '刚刚';
+  if (hours < 24) return `${Math.floor(hours)} 小时前`;
+  return `${Math.floor(hours / 24)} 天前`;
 }
 
 function greeting(): string {
   const hour = new Date().getHours();
-  if (hour < 5) return 'Still up';
-  if (hour < 12) return 'Good morning';
-  if (hour < 18) return 'Good afternoon';
-  return 'Good evening';
+  if (hour < 5) return '还醒着';
+  if (hour < 12) return '早上好';
+  if (hour < 18) return '下午好';
+  return '晚上好';
 }
 
 function roleTitle(role: Bubble['role'], name?: string): string {
-  if (role === 'user') return 'You';
+  if (role === 'user') return '你';
   if (role === 'assistant') return 'LuckyAgent';
-  if (role === 'tool') return name ? `Tool: ${name}` : 'Tool';
-  if (role === 'error') return 'Runtime Error';
-  return 'System';
+  if (role === 'tool') return name ? `工具：${name}` : '工具';
+  if (role === 'error') return '运行出错';
+  return '系统';
 }
 
 function normalizeBubbleRole(role?: string): Bubble['role'] {
@@ -615,16 +615,16 @@ function historyToBubbles(history?: ProviderMessage[]): Bubble[] {
 }
 
 const VIEW_TITLES: Record<WorkspaceView, string> = {
-  chat: 'Chat',
-  trajectory: 'Tool trajectory',
-  gateways: 'Messaging gateways',
-  skills: 'Skills',
-  settings: 'Settings',
-  memory: 'Memory graph',
-  cron: 'Cron',
-  plugins: 'Plugins',
-  tasks: 'Tasks',
-  background: 'Background',
+  chat: '聊天',
+  trajectory: '本轮轨迹',
+  gateways: '渠道',
+  skills: '技能',
+  settings: '基础设置',
+  memory: '记忆',
+  cron: '定时',
+  plugins: '插件',
+  tasks: '任务',
+  background: '多 agent 画布',
 };
 
 const SESSION_PAGE = 200;
@@ -857,7 +857,7 @@ export function App() {
       }
     } catch (error) {
       setRawLog(String(error));
-      pushActivity('error', 'Dashboard data failed', String(error));
+      pushActivity('error', '读取面板失败', String(error));
     } finally {
       setLoadingDashboard(false);
     }
@@ -899,7 +899,7 @@ export function App() {
       if (chatListRef.current) chatListRef.current.scrollTop = 0;
     } catch (error) {
       setSessionsError(String(error));
-      pushActivity('error', 'Sessions unavailable', String(error));
+      pushActivity('error', '会话列表读不到', String(error));
     } finally {
       setSessionsLoading(false);
     }
@@ -930,11 +930,11 @@ export function App() {
       const total = payload.message_count ?? page.length;
       pushActivity(
         'socket',
-        'Session loaded',
-        `${payload.title || target} · showing ${page.length} of ${total} messages`,
+        '会话已打开',
+        `${payload.title || target} · 显示 ${page.length} / ${total} 条消息`,
       );
     } catch (error) {
-      pushActivity('error', 'Load session failed', String(error));
+      pushActivity('error', '打开会话失败', String(error));
     }
   }
 
@@ -966,7 +966,7 @@ export function App() {
       setHistoryLoaded((prev) => prev + older.length);
       setHistoryHasMore(Boolean(payload.has_more));
     } catch (error) {
-      pushActivity('error', 'Load earlier messages failed', String(error));
+      pushActivity('error', '读取更早的消息失败', String(error));
     } finally {
       setLoadingEarlier(false);
     }
@@ -977,7 +977,7 @@ export function App() {
       const response = await fetchRuntime('/v1/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'GUI session' }),
+        body: JSON.stringify({ title: '桌面会话' }),
       });
       if (!response.ok) throw new Error(`create session ${response.status}`);
       const next = (await response.json()) as RuntimeSession;
@@ -989,11 +989,11 @@ export function App() {
       setHistoryLoaded(0);
       setHistoryHasMore(false);
       setActivity([]);
-      pushActivity('socket', 'New session', next.id);
+      pushActivity('socket', '新建会话', next.id);
       reconnect(next.id);
       await loadSessions('');
     } catch (error) {
-      pushActivity('error', 'New session failed', String(error));
+      pushActivity('error', '新建会话失败', String(error));
     }
   }
 
@@ -1005,10 +1005,10 @@ export function App() {
         body: JSON.stringify({ title: newTitle }),
       });
       if (!response.ok) throw new Error(`rename session ${response.status}`);
-      pushActivity('socket', 'Session renamed', `${id} → ${newTitle}`);
+      pushActivity('socket', '会话已改名', `${id} → ${newTitle}`);
       await loadSessions('');
     } catch (error) {
-      pushActivity('error', 'Rename failed', String(error));
+      pushActivity('error', '改名失败', String(error));
     } finally {
       setRenamingSession(null);
       setRenameValue('');
@@ -1028,9 +1028,9 @@ export function App() {
           .map((item) => (item.id === id ? { ...item, pinned } : item))
           .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))),
       );
-      pushActivity('socket', pinned ? 'Session pinned' : 'Session unpinned', id);
+      pushActivity('socket', pinned ? '已置顶' : '已取消置顶', id);
     } catch (error) {
-      pushActivity('error', 'Pin failed', String(error));
+      pushActivity('error', '置顶失败', String(error));
     }
   }
 
@@ -1045,9 +1045,9 @@ export function App() {
         setHistoryLoaded(0);
         setHistoryHasMore(false);
       }
-      pushActivity('socket', 'Session deleted', id);
+      pushActivity('socket', '会话已删除', id);
     } catch (error) {
-      pushActivity('error', 'Delete session failed', String(error));
+      pushActivity('error', '删除会话失败', String(error));
     } finally {
       setConfirmDeleteSession(null);
     }
@@ -1099,7 +1099,7 @@ export function App() {
       setCopiedId(id);
       window.setTimeout(() => setCopiedId((current) => (current === id ? '' : current)), 1500);
     } catch {
-      pushActivity('error', 'Copy failed', 'Clipboard access was blocked.');
+      pushActivity('error', '复制失败', '剪贴板被拦住了。');
     }
   }
 
@@ -1126,7 +1126,7 @@ export function App() {
       setAttachments((prev) =>
         prev.map((item) => (item.id === id ? { ...item, status: 'failed', error: message } : item)),
       );
-      pushActivity('error', 'Upload failed', message);
+      pushActivity('error', '上传失败', message);
     }
   }
 
@@ -1182,7 +1182,7 @@ export function App() {
     }
     const detail = formatDropRejections(rejected);
     setDropNotice(detail);
-    pushActivity('error', 'Attachment skipped', detail);
+    pushActivity('error', '附件已跳过', detail);
   }
 
   function removeAttachment(index: number) {
@@ -1201,7 +1201,7 @@ export function App() {
       wsUrl = new URL(effectiveBase);
     } catch {
       setSocketState('error');
-      pushActivity('error', 'Invalid API Base', effectiveBase);
+      pushActivity('error', '服务地址无效', effectiveBase);
       return;
     }
     wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -1219,7 +1219,7 @@ export function App() {
       if (wsRef.current !== socket) return;
       setConnected(true);
       setSocketState('connected');
-      pushActivity('socket', 'Connected', `${target} · ${wsUrl.toString()}`);
+      pushActivity('socket', '已连接', `${target} · ${wsUrl.toString()}`);
       pushFeed(`connected ${target}`);
     });
 
@@ -1232,7 +1232,7 @@ export function App() {
 
     socket.addEventListener('error', () => {
       setSocketState('error');
-      pushActivity('error', 'WebSocket error', wsUrl.toString());
+      pushActivity('error', '连接出错', wsUrl.toString());
       pushFeed('socket error');
     });
 
@@ -1241,7 +1241,7 @@ export function App() {
       try {
         payload = JSON.parse(event.data) as WsPayload;
       } catch {
-        pushActivity('error', 'Protocol parse failed', String(event.data));
+        pushActivity('error', '消息解析失败', String(event.data));
         return;
       }
       handleWsMessage(payload);
@@ -1261,7 +1261,7 @@ export function App() {
     assistantBubbleRef.current = null;
     if (log) {
       userDisconnectedRef.current = true;
-      pushActivity('socket', 'Disconnected', session);
+      pushActivity('socket', '已断开', session);
     }
   }
 
@@ -1282,14 +1282,14 @@ export function App() {
         session_id: target,
         data: { session_id: target },
       }));
-      pushActivity('socket', 'Cancel requested', `Asked the runtime to stop the run on ${target}.`);
+      pushActivity('socket', '已请求停止', `已让服务停掉 ${target} 上这一轮。`);
       pushFeed('cancel requested');
       setLiveSummary('');
       setProcessNotice('已取消');
       return;
     }
     disconnect(false);
-    pushActivity('socket', 'Stopped locally', 'No open socket to cancel; closed the local connection.');
+    pushActivity('socket', '已在本地停止', '没有可取消的连接，已关掉本地这一侧。');
     pushFeed('stopped');
   }
 
@@ -1326,7 +1326,7 @@ export function App() {
         const message = String(payload.message || '');
         setSocketState(state === 'idle' ? 'connected' : state === 'error' ? 'error' : 'running');
         pushFeed(message ? `${state}: ${message}` : state);
-        if (message || state === 'error') pushActivity(state === 'error' ? 'error' : 'status', state, message || 'State changed');
+        if (message || state === 'error') pushActivity(state === 'error' ? 'error' : 'status', state, message || '状态变了');
         break;
       }
       case 'reasoning': {
@@ -1382,7 +1382,7 @@ export function App() {
           try {
             const trace = JSON.parse(String(payload.output || '')) as SearchTrace;
             setMemoryTraces((prev) => [{ ...trace, _receivedAt: Date.now() }, ...prev].slice(0, 20));
-            pushActivity('tool', 'Memory recall', trace.query, `${trace.results?.length ?? 0} hits`);
+            pushActivity('tool', '记忆检索', trace.query, `${trace.results?.length ?? 0} 条`);
           } catch {
             // Malformed trace payload: drop it silently, the underlying tool
             // result was already reported through its own tool_result event.
@@ -1430,8 +1430,8 @@ export function App() {
         setLiveSummary('');
         setProcessNotice('请求失败');
         const message = String(payload.message || 'unknown error');
-        pushBubble('error', 'Runtime Error', message);
-        pushActivity('error', String(payload.code || 'Runtime error'), message);
+        pushBubble('error', '运行出错', message);
+        pushActivity('error', String(payload.code || '运行出错'), message);
         assistantDraftRef.current = '';
         assistantBubbleRef.current = null;
         setSocketState('error');
@@ -1456,11 +1456,11 @@ export function App() {
       return;
     }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      pushActivity('error', 'Not connected', 'Connect to the runtime before sending.');
+      pushActivity('error', '还没连接', '先连上电脑上的服务再发送。');
       return;
     }
     if (attachments.some((item) => item.status === 'uploading')) {
-      pushActivity('status', 'Upload in progress', 'Wait for the attachments to finish uploading.');
+      pushActivity('status', '正在上传', '等附件传完再发送。');
       return;
     }
 
@@ -1469,12 +1469,12 @@ export function App() {
       .filter((item): item is RuntimeAttachment => Boolean(item));
     const dropped = attachments.length - ready.length;
     if (dropped > 0) {
-      pushActivity('error', 'Attachments skipped', `${dropped} file(s) failed to upload and were not sent.`);
+      pushActivity('error', '附件已跳过', `${dropped} 个文件没传上，没有发出去。`);
     }
 
     // Thumbnails keep the local blob URL; the runtime gets the descriptors.
     const preview = attachments.length > 0 ? attachments.map(({ type, name, url }) => ({ type, name, url })) : undefined;
-    pushBubble('user', 'You', text || '[Attachments]', undefined, preview);
+    pushBubble('user', '你', text || '[附件]', undefined, preview);
 
     setComposer('');
     setAttachments([]);
@@ -1587,8 +1587,8 @@ export function App() {
         if (desktop?.isElectron) {
           pushActivity(
             'status',
-            'Runtime not ready',
-            `Desktop tried to start the local API at ${effectiveBase}, but it is not healthy yet. Click Connect when ready.`,
+            '服务还没就绪',
+            `桌面试过在 ${effectiveBase} 启动本机服务，现在还没健康。准备好后再点连接。`,
           );
         }
         return;
@@ -1634,20 +1634,20 @@ export function App() {
   }, [composer, attachments.length]);
 
   const stats: Array<[string, string]> = [
-    ['Runtime', status.running ? 'running' : 'unknown'],
-    ['Provider', data.provider || status.provider || 'n/a'],
-    ['Model', data.model || status.model || 'n/a'],
-    ['Sessions', String(data.sessions_total ?? status.sessions_total ?? sessions.length)],
-    ['Memory', String(data.memory_total ?? status.memory_total ?? 0)],
-    ['Tools', String(data.tools_total ?? data.tools_enabled ?? status.tools_builtin_total ?? 0)],
-    ['Timeouts (24h)', String(data.timeout_events_24h ?? 0)],
-    ['API', effectiveBase],
-    ['Socket', socketSessionRef.current ? `${socketState} · ${socketSessionRef.current}` : socketState],
+    ['运行', status.running ? '运行中' : '未知'],
+    ['提供方', data.provider || status.provider || '无'],
+    ['模型', data.model || status.model || '无'],
+    ['会话', String(data.sessions_total ?? status.sessions_total ?? sessions.length)],
+    ['记忆', String(data.memory_total ?? status.memory_total ?? 0)],
+    ['工具', String(data.tools_total ?? data.tools_enabled ?? status.tools_builtin_total ?? 0)],
+    ['24 小时超时', String(data.timeout_events_24h ?? 0)],
+    ['服务地址', effectiveBase],
+    ['连接', socketSessionRef.current ? `${socketState} · ${socketSessionRef.current}` : socketState],
   ];
 
   const connectionLabel = connected
-    ? busy ? `Working · ${socketSessionRef.current || session}` : `Connected · ${socketSessionRef.current || session}`
-    : socketState === 'connecting' ? 'Connecting' : socketState === 'error' ? 'Error' : 'Offline';
+    ? busy ? `处理中 · ${socketSessionRef.current || session}` : `已连接 · ${socketSessionRef.current || session}`
+    : socketState === 'connecting' ? '连接中' : socketState === 'error' ? '出错' : '离线';
   const connectionTone = connected ? 'ok' : socketState === 'error' ? 'err' : 'idle';
   const chatTimeline = useMemo(() => buildChatTimeline(messages), [messages]);
   const latestProcessId = [...chatTimeline].reverse().find((item) => item.kind === 'process')?.id;
@@ -1697,7 +1697,7 @@ export function App() {
           setComposer(event.target.value);
         }}
         onKeyDown={handleComposerKey}
-        placeholder={connected ? 'Message LuckyAgent…' : 'Connect to the runtime to start chatting'}
+        placeholder={connected ? '问 LuckyAgent' : '先连上电脑上的服务'}
         rows={1}
         spellCheck={false}
       />
@@ -1711,18 +1711,18 @@ export function App() {
             style={{ display: 'none' }}
             onChange={handleFileSelect}
           />
-          <button className="icon-button" type="button" title="Attach files" onClick={() => fileInputRef.current?.click()}>
+          <button className="icon-button" type="button" title="添加附件" onClick={() => fileInputRef.current?.click()}>
             <IconClip />
           </button>
-          <label className="auto-scroll-toggle" title="Follow the newest message">
+          <label className="auto-scroll-toggle" title="跟着最新一条消息">
             <input type="checkbox" checked={autoScroll} onChange={(event) => setAutoScroll(event.target.checked)} />
-            <span>Auto-scroll</span>
+            <span>自动滚动</span>
           </label>
         </div>
         <div className="composer-trailing">
-          <span className="composer-model">{data.model || status.model || 'runtime default'}</span>
+          <span className="composer-model">{data.model || status.model || '服务默认模型'}</span>
           {busy ? (
-            <button className="send-button stop" type="button" onClick={stopRun} title="Stop the current run">
+            <button className="send-button stop" type="button" onClick={stopRun} title="停止这一轮">
               <IconStop />
             </button>
           ) : (
@@ -1731,7 +1731,7 @@ export function App() {
               type="button"
               onClick={connected ? sendMessage : () => connect()}
               disabled={connected && (uploading || (!composer.trim() && attachments.length === 0))}
-              title={connected ? (uploading ? 'Waiting for uploads' : 'Send (Enter)') : 'Connect'}
+              title={connected ? (uploading ? '等附件传完' : '发送') : '连接'}
             >
               {connected ? <IconArrowUp /> : <IconPlug />}
             </button>
@@ -1786,19 +1786,19 @@ export function App() {
           <div className="nav-group">更多</div>
           <button className={`nav-item ${view === 'tasks' ? 'active' : ''}`} type="button" onClick={() => setView('tasks')}>
             <IconList />
-            <span>Tasks</span>
+            <span>任务</span>
           </button>
           <button className={`nav-item ${view === 'background' ? 'active' : ''}`} type="button" onClick={() => setView('background')}>
             <IconLayers />
-            <span>Background</span>
+            <span>多 agent 画布</span>
           </button>
           <button className={`nav-item ${view === 'trajectory' ? 'active' : ''}`} type="button" onClick={() => setView('trajectory')}>
             <IconRoute />
-            <span>Trajectory</span>
+            <span>本轮轨迹</span>
           </button>
           <button className={`nav-item ${view === 'memory' ? 'active' : ''}`} type="button" onClick={() => setView('memory')}>
             <IconGraph />
-            <span>Memory graph</span>
+            <span>记忆</span>
           </button>
         </nav>
 
@@ -1810,7 +1810,7 @@ export function App() {
           <button
             className="icon-button"
             type="button"
-            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+            title={theme === 'dark' ? '浅色' : '深色'}
             onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
           >
             {theme === 'dark' ? <IconSun /> : <IconMoon />}
@@ -1845,7 +1845,7 @@ export function App() {
         <div className="sidebar-label">
           <span>最近</span>
           <button className="text-button" type="button" onClick={() => void loadSessions()}>
-            {sessionsLoading ? 'Syncing' : 'Sync'}
+            {sessionsLoading ? '同步中' : '同步'}
           </button>
         </div>
 
@@ -1858,7 +1858,7 @@ export function App() {
           }}
         >
           {sessionsError ? <div className="empty-line error-text">{sessionsError}</div> : null}
-          {!sessionsLoading && !sessions.length ? <div className="empty-line">No chats yet</div> : null}
+          {!sessionsLoading && !sessions.length ? <div className="empty-line">还没有会话</div> : null}
           {(() => {
             const visibleCount = Math.min(sessions.length, SESSION_OVERSCAN * 2 + 24);
             const start = Math.min(sessionWindowStart, Math.max(0, sessions.length - visibleCount));
@@ -1987,7 +1987,7 @@ export function App() {
               <span className="status-dot" />
               <span>{connectionLabel}</span>
             </button>
-            <button className="icon-button" type="button" title="Refresh runtime data" onClick={() => void loadDashboard()} disabled={loadingDashboard}>
+            <button className="icon-button" type="button" title="刷新" onClick={() => void loadDashboard()} disabled={loadingDashboard}>
               <IconRefresh />
             </button>
             {!sessionsOpen ? (
@@ -1998,7 +1998,7 @@ export function App() {
             <button
               className={`icon-button ${inspectorOpen ? 'active' : ''}`}
               type="button"
-              title="Activity panel"
+              title="活动记录"
               onClick={() => setInspectorOpen((prev) => !prev)}
             >
               <IconActivity />
@@ -2011,13 +2011,13 @@ export function App() {
             <div className="popover-backdrop" onClick={() => setConnectionOpen(false)} />
             <div className="popover connection-popover">
               <div className="popover-head">
-                <strong>Runtime connection</strong>
-                <button className="icon-button tiny" type="button" title="Close" onClick={() => setConnectionOpen(false)}>
+                <strong>连接</strong>
+                <button className="icon-button tiny" type="button" title="关闭" onClick={() => setConnectionOpen(false)}>
                   <IconClose />
                 </button>
               </div>
               <label className="field">
-                <span>API base</span>
+                <span>服务地址</span>
                 <input
                   value={apiBase}
                   onChange={(event) => {
@@ -2029,23 +2029,23 @@ export function App() {
                 />
               </label>
               <label className="field">
-                <span>Session id</span>
+                <span>会话 ID</span>
                 <input value={session} onChange={(event) => setSession(event.target.value)} spellCheck={false} />
               </label>
               <div className="popover-actions">
-                <button className="ghost" type="button" onClick={() => void loadSessionHistory()}>Load history</button>
-                <button className="ghost" type="button" onClick={() => void createSession()}>New session</button>
+                <button className="ghost" type="button" onClick={() => void loadSessionHistory()}>读取历史</button>
+                <button className="ghost" type="button" onClick={() => void createSession()}>新建会话</button>
                 {desktopBridge()?.isElectron ? (
                   <p className="settings-desc" style={{ marginTop: 0 }}>
                     Desktop starts `lh serve` locally and auto-connects when healthy.
                   </p>
                 ) : null}
                 <button className="primary" type="button" onClick={connected ? () => disconnect() : () => connect()}>
-                  {connected ? 'Disconnect' : 'Connect'}
+                  {connected ? '断开' : '连接'}
                 </button>
               </div>
               <div className="popover-feed">
-                {feed.length ? feed.map((item) => <span key={item}>{item}</span>) : <span className="muted">No socket events yet</span>}
+                {feed.length ? feed.map((item) => <span key={item}>{item}</span>) : <span className="muted">还没有连接事件</span>}
               </div>
             </div>
           </>
@@ -2077,7 +2077,7 @@ export function App() {
                 <div className="hero">
                   <div className="hero-mark"><LogoMark /></div>
                   <h2>{greeting()}</h2>
-                  <p>{desktopBridge()?.isElectron ? 'Desktop is bringing up the local API and will connect automatically. You can also open a previous chat from the sidebar.' : 'Connect to the runtime, or open a previous chat from the sidebar.'}</p>
+                  <p>{desktopBridge()?.isElectron ? '桌面正在启动本机服务，连上后会自动进入。也可以从右边打开以前的会话。' : '先连上电脑上的服务，或从右边打开以前的会话。'}</p>
                   <div className="hero-suggestions">
                     {SUGGESTIONS.map((item) => (
                       <button
@@ -2099,7 +2099,7 @@ export function App() {
                   {historyHasMore ? (
                     <div className="thread-more">
                       <button className="ghost" type="button" onClick={() => void loadEarlierMessages()} disabled={loadingEarlier}>
-                        {loadingEarlier ? 'Loading…' : `Load ${HISTORY_PAGE} earlier messages`}
+                        {loadingEarlier ? '读取中…' : `再读 ${HISTORY_PAGE} 条更早的消息`}
                       </button>
                     </div>
                   ) : null}
@@ -2246,21 +2246,21 @@ export function App() {
             <div className="composer-dock">
               {!connected ? (
                 <div className="composer-notice">
-                  <span>{desktopBridge()?.isElectron ? 'Starting / connecting to the local runtime…' : 'Not connected to the runtime.'}</span>
-                  <button className="text-button" type="button" onClick={() => connect()}>{desktopBridge()?.isElectron ? 'Retry connect' : 'Connect now'}</button>
+                  <span>{desktopBridge()?.isElectron ? '正在启动并连接本机服务…' : '还没连上电脑上的服务。'}</span>
+                  <button className="text-button" type="button" onClick={() => connect()}>{desktopBridge()?.isElectron ? '重试连接' : '现在连接'}</button>
                 </div>
               ) : null}
               {composerBox}
               {dropNotice ? (
                 <div className="composer-notice drop-reject" role="status">
                   <span>{dropNotice}</span>
-                  <button className="text-button" type="button" onClick={() => setDropNotice('')}>Dismiss</button>
+                  <button className="text-button" type="button" onClick={() => setDropNotice('')}>知道了</button>
                 </div>
               ) : null}
-              <div className="composer-hint">Enter to send · Shift + Enter for a new line</div>
+              <div className="composer-hint">Enter 发送 · Shift + Enter 换行</div>
             </div>
             <div className="chat-drop-overlay" role="status" aria-hidden={!dropActive}>
-              <span>Drop files to attach</span>
+              <span>松开即可添加附件</span>
             </div>
           </div>
         ) : (
@@ -2298,7 +2298,7 @@ export function App() {
       {lightbox ? (
         <div className="lightbox" role="dialog" aria-modal="true" aria-label={lightbox.alt} onClick={() => setLightbox(null)}>
           <img src={lightbox.src} alt={lightbox.alt} onClick={(event) => event.stopPropagation()} />
-          <button className="lightbox-close" type="button" title="Close" onClick={() => setLightbox(null)}>
+          <button className="lightbox-close" type="button" title="关闭" onClick={() => setLightbox(null)}>
             <IconClose />
           </button>
         </div>
@@ -2306,10 +2306,10 @@ export function App() {
 
       <aside className="inspector">
         <div className="inspector-head">
-          <strong>Activity</strong>
+          <strong>活动记录</strong>
           <div className="inspector-head-actions">
-            <button className="text-button" type="button" onClick={() => setActivity([])}>Clear</button>
-            <button className="icon-button tiny" type="button" title="Close panel" onClick={() => setInspectorOpen(false)}>
+            <button className="text-button" type="button" onClick={() => setActivity([])}>清空</button>
+            <button className="icon-button tiny" type="button" title="关闭" onClick={() => setInspectorOpen(false)}>
               <IconClose />
             </button>
           </div>
@@ -2317,7 +2317,7 @@ export function App() {
 
         <div className="inspector-body">
           <section className="inspector-section">
-            <h3>Runtime</h3>
+            <h3>运行</h3>
             <div className="kv-list">
               {stats.map(([key, value]) => (
                 <div className="kv" key={key}>
@@ -2328,15 +2328,15 @@ export function App() {
             </div>
             {data.timeout_last_error ? (
               <div className="muted-tag">
-                Last timeout: {data.timeout_last_error.layer || 'unknown'} · {data.timeout_last_error.config_path || 'n/a'}
+                最近一次超时：{data.timeout_last_error.layer || '未知'} · {data.timeout_last_error.config_path || '无'}
               </div>
             ) : null}
           </section>
 
           <section className="inspector-section">
-            <h3>Events</h3>
+            <h3>事件</h3>
             <div className="activity-list">
-              {activity.length === 0 ? <div className="empty-line">No activity yet</div> : null}
+              {activity.length === 0 ? <div className="empty-line">还没有活动</div> : null}
               {activity.map((item) => (
                 <article className={`activity ${item.kind}`} key={item.id}>
                   <div className="activity-head">
