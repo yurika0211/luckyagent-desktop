@@ -27,6 +27,12 @@ import { Cron } from './components/Cron';
 import { Plugins } from './components/Plugins';
 import { Tasks } from './components/Tasks';
 import { Background } from './components/Background';
+import {
+  FILE_ACCEPT,
+  classifyDroppedFiles,
+  formatDropRejections,
+  hasFilePayload,
+} from './fileAccept';
 
 type ThemeMode = 'light' | 'dark';
 type WorkspaceView =
@@ -604,8 +610,6 @@ const VIEW_TITLES: Record<WorkspaceView, string> = {
 const SESSION_PAGE = 200;
 const SESSION_ROW = 52;
 const SESSION_OVERSCAN = 16;
-const FILE_ACCEPT =
-  'image/*,audio/*,video/*,application/pdf,application/json,text/plain,text/csv,text/xml,.txt,.json,.xml,.csv,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip';
 
 /* ----------------------------------------------------------------- app */
 
@@ -649,6 +653,8 @@ export function App() {
   const [historyHasMore, setHistoryHasMore] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [attachments, setAttachments] = useState<Pending[]>([]);
+  const [dropActive, setDropActive] = useState(false);
+  const [dropNotice, setDropNotice] = useState('');
   const [renamingSession, setRenamingSession] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [confirmDeleteSession, setConfirmDeleteSession] = useState<string | null>(null);
@@ -660,6 +666,7 @@ export function App() {
   const streamRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const dragDepthRef = useRef(0);
   const streamFrameRef = useRef<number | null>(null);
   const keepScrollRef = useRef<number | null>(null);
   const messageCapRef = useRef(MAX_MESSAGES);
@@ -1099,21 +1106,59 @@ export function App() {
     }
   }
 
-  function handleFileSelect(event: React.ChangeEvent<HTMLInputElement>) {
-    const files = event.target.files;
-    if (!files) return;
-
-    const picked: Pending[] = Array.from(files).map((file) => ({
+  function queueAttachments(files: File[]) {
+    if (files.length === 0) return;
+    const picked: Pending[] = files.map((file) => ({
       id: makeId('att'),
       type: file.type.startsWith('image/') ? 'image' : 'file',
       name: file.name,
       url: URL.createObjectURL(file),
       status: 'uploading',
     }));
-
     setAttachments((prev) => [...prev, ...picked]);
     picked.forEach((item, index) => void uploadAttachment(item.id, files[index]));
+  }
+
+  function handleFileSelect(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = event.target.files;
+    if (!files) return;
+    queueAttachments(Array.from(files));
     if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
+  function handleChatDragEnter(event: React.DragEvent<HTMLDivElement>) {
+    if (!hasFilePayload(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDropActive(true);
+  }
+
+  function handleChatDragOver(event: React.DragEvent<HTMLDivElement>) {
+    if (!hasFilePayload(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleChatDragLeave(event: React.DragEvent<HTMLDivElement>) {
+    if (!hasFilePayload(event.dataTransfer)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDropActive(false);
+  }
+
+  function handleChatDrop(event: React.DragEvent<HTMLDivElement>) {
+    if (!hasFilePayload(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDropActive(false);
+    const { files, rejected } = classifyDroppedFiles(event.dataTransfer);
+    queueAttachments(files);
+    if (rejected.length === 0) {
+      setDropNotice('');
+      return;
+    }
+    const detail = formatDropRejections(rejected);
+    setDropNotice(detail);
+    pushActivity('error', 'Attachment skipped', detail);
   }
 
   function removeAttachment(index: number) {
@@ -1954,7 +1999,13 @@ export function App() {
         ) : null}
 
         {view === 'chat' ? (
-          <>
+          <div
+            className={`chat-drop-target ${dropActive ? 'is-drop-target' : ''}`}
+            onDragEnter={handleChatDragEnter}
+            onDragOver={handleChatDragOver}
+            onDragLeave={handleChatDragLeave}
+            onDrop={handleChatDrop}
+          >
             <div
               className="thread"
               ref={streamRef}
@@ -2136,9 +2187,18 @@ export function App() {
                 </div>
               ) : null}
               {composerBox}
+              {dropNotice ? (
+                <div className="composer-notice drop-reject" role="status">
+                  <span>{dropNotice}</span>
+                  <button className="text-button" type="button" onClick={() => setDropNotice('')}>Dismiss</button>
+                </div>
+              ) : null}
               <div className="composer-hint">Enter to send · Shift + Enter for a new line</div>
             </div>
-          </>
+            <div className="chat-drop-overlay" role="status" aria-hidden={!dropActive}>
+              <span>Drop files to attach</span>
+            </div>
+          </div>
         ) : (
           <div className="view-scroll">
             <div className="view-inner">

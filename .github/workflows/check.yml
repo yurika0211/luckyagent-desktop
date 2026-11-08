@@ -49,6 +49,7 @@ jobs:
           npm ci --prefix web
           node -e "const fs=require('fs'); const t=fs.readFileSync('web/vite.config.mts','utf8'); if (!/host:\\s*'127\\.0\\.0\\.1'/.test(t)) { console.error('vite host is not 127.0.0.1'); process.exit(1); } if (fs.existsSync('web/scripts/ensure-server.mjs')) { console.error('ensure-server.mjs must stay absent'); process.exit(1); }"
           npm run typecheck --prefix web
+          npm test --prefix web
           npm run build --prefix web
 
   linux-package:
