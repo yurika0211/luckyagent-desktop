@@ -23,9 +23,23 @@ import { Settings } from './components/Settings';
 import { Trajectory } from './components/Trajectory';
 import { MemoryGraph } from './components/MemoryGraph';
 import { Skills } from './components/Skills';
+import { Cron } from './components/Cron';
+import { Plugins } from './components/Plugins';
+import { Tasks } from './components/Tasks';
+import { Background } from './components/Background';
 
 type ThemeMode = 'light' | 'dark';
-type WorkspaceView = 'chat' | 'trajectory' | 'gateways' | 'skills' | 'settings' | 'memory';
+type WorkspaceView =
+  | 'chat'
+  | 'trajectory'
+  | 'gateways'
+  | 'skills'
+  | 'settings'
+  | 'memory'
+  | 'cron'
+  | 'plugins'
+  | 'tasks'
+  | 'background';
 
 type Bubble = ChatMessage & {
   attachments?: Array<{ type: 'image' | 'file'; name: string; url: string }>;
@@ -276,6 +290,67 @@ function IconFile() {
   );
 }
 
+function IconClock() {
+  return (
+    <svg {...stroke}>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 8v4.5l3 1.5" />
+    </svg>
+  );
+}
+
+function IconPuzzle() {
+  return (
+    <svg {...stroke}>
+      <path d="M8 4h3a2 2 0 1 1 0 4H8v3a2 2 0 1 0-4 0H3v6h6a2 2 0 1 1 0 4h6v-3a2 2 0 1 1 4 0h1v-6h-3a2 2 0 1 1 0-4h3V4h-6a2 2 0 1 1-4 0H8z" />
+    </svg>
+  );
+}
+
+function IconList() {
+  return (
+    <svg {...stroke}>
+      <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
+    </svg>
+  );
+}
+
+function IconLayers() {
+  return (
+    <svg {...stroke}>
+      <path d="m4 8 8-4 8 4-8 4z" />
+      <path d="m4 12 8 4 8-4" />
+      <path d="m4 16 8 4 8-4" />
+    </svg>
+  );
+}
+
+function IconPin() {
+  return (
+    <svg {...stroke}>
+      <path d="M9 4h6l-1 6h3l-5 8-5-8h3z" />
+      <path d="M12 18v3" />
+    </svg>
+  );
+}
+
+function IconTrash() {
+  return (
+    <svg {...stroke}>
+      <path d="M5 7h14M10 7V5h4v2M8 7l1 13h6l1-13" />
+    </svg>
+  );
+}
+
+function IconOpen() {
+  return (
+    <svg {...stroke}>
+      <path d="M14 5h5v5M19 5 10 14" />
+      <path d="M18 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </svg>
+  );
+}
+
 // One heart-shaped leaf, tip at the origin, body pointing up; four rotated
 // copies plus a stem make the four-leaf clover from the app icon.
 const CLOVER_LEAF =
@@ -520,7 +595,17 @@ const VIEW_TITLES: Record<WorkspaceView, string> = {
   skills: 'Skills',
   settings: 'Settings',
   memory: 'Memory graph',
+  cron: 'Cron',
+  plugins: 'Plugins',
+  tasks: 'Tasks',
+  background: 'Background',
 };
+
+const SESSION_PAGE = 200;
+const SESSION_ROW = 52;
+const SESSION_OVERSCAN = 16;
+const FILE_ACCEPT =
+  'image/*,audio/*,video/*,application/pdf,application/json,text/plain,text/csv,text/xml,.txt,.json,.xml,.csv,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip';
 
 /* ----------------------------------------------------------------- app */
 
@@ -566,6 +651,9 @@ export function App() {
   const [attachments, setAttachments] = useState<Pending[]>([]);
   const [renamingSession, setRenamingSession] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [confirmDeleteSession, setConfirmDeleteSession] = useState<string | null>(null);
+  const [sessionWindowStart, setSessionWindowStart] = useState(0);
+  const chatListRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const assistantDraftRef = useRef('');
   const assistantBubbleRef = useRef<string | null>(null);
@@ -727,13 +815,13 @@ export function App() {
       // A saved or typed API base wins. Dashboard discovery only fills the
       // default, otherwise Refresh snaps a custom port back to :9090.
       if (preferred && !apiBaseTouchedRef.current) setApiBase(preferred);
-      if (nextData.sessions_recent?.length) {
+      const recent = nextData.sessions_recent;
+      if (recent?.length) {
         setSessions((prev) => {
-          const byID = new Map<string, RuntimeSession>();
-          [...nextData.sessions_recent!, ...prev].forEach((item) => {
-            if (item.id) byID.set(item.id, { ...item, id: item.id });
-          });
-          return Array.from(byID.values()).slice(0, 20);
+          if (prev.length) return prev;
+          return recent
+            .filter((item): item is RuntimeSession => Boolean(item.id))
+            .map((item) => ({ ...item, id: item.id as string }));
         });
       }
     } catch (error) {
@@ -748,11 +836,36 @@ export function App() {
     setSessionsLoading(true);
     setSessionsError('');
     try {
-      const suffix = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
-      const response = await fetchRuntime(`/v1/sessions${suffix}`);
-      if (!response.ok) throw new Error(`sessions ${response.status}`);
-      const payload = (await response.json()) as SessionsResponse;
-      setSessions(payload.sessions || []);
+      const q = query.trim();
+      const collected: RuntimeSession[] = [];
+      let offset = 0;
+      let hasMore = true;
+      while (hasMore) {
+        const params = new URLSearchParams();
+        if (q) params.set('q', q);
+        params.set('limit', String(SESSION_PAGE));
+        params.set('offset', String(offset));
+        const response = await fetchRuntime(`/v1/sessions?${params.toString()}`);
+        if (!response.ok) throw new Error(`sessions ${response.status}`);
+        const payload = (await response.json()) as SessionsResponse;
+        const page = payload.sessions || [];
+        collected.push(...page);
+        if (typeof payload.has_more === 'boolean') {
+          hasMore = payload.has_more && page.length > 0;
+        } else {
+          hasMore = page.length >= SESSION_PAGE;
+        }
+        offset += page.length;
+        if (!page.length) break;
+      }
+      const byID = new Map<string, RuntimeSession>();
+      collected.forEach((item) => {
+        if (item.id) byID.set(item.id, item);
+      });
+      const next = Array.from(byID.values()).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+      setSessions(next);
+      setSessionWindowStart(0);
+      if (chatListRef.current) chatListRef.current.scrollTop = 0;
     } catch (error) {
       setSessionsError(String(error));
       pushActivity('error', 'Sessions unavailable', String(error));
@@ -868,6 +981,44 @@ export function App() {
     } finally {
       setRenamingSession(null);
       setRenameValue('');
+    }
+  }
+
+  async function pinSession(id: string, pinned: boolean) {
+    try {
+      const response = await fetchRuntime(`/v1/sessions/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pinned }),
+      });
+      if (!response.ok) throw new Error(`pin session ${response.status}`);
+      setSessions((prev) =>
+        prev
+          .map((item) => (item.id === id ? { ...item, pinned } : item))
+          .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))),
+      );
+      pushActivity('socket', pinned ? 'Session pinned' : 'Session unpinned', id);
+    } catch (error) {
+      pushActivity('error', 'Pin failed', String(error));
+    }
+  }
+
+  async function deleteSession(id: string) {
+    try {
+      const response = await fetchRuntime(`/v1/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (!response.ok) throw new Error(`delete session ${response.status}`);
+      setSessions((prev) => prev.filter((item) => item.id !== id));
+      if (session === id) {
+        setSession(DEFAULT_SESSION);
+        setMessages([]);
+        setHistoryLoaded(0);
+        setHistoryHasMore(false);
+      }
+      pushActivity('socket', 'Session deleted', id);
+    } catch (error) {
+      pushActivity('error', 'Delete session failed', String(error));
+    } finally {
+      setConfirmDeleteSession(null);
     }
   }
 
@@ -1475,7 +1626,7 @@ export function App() {
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/*,application/pdf,.txt,.json,.xml,.csv"
+            accept={FILE_ACCEPT}
             style={{ display: 'none' }}
             onChange={handleFileSelect}
           />
@@ -1532,6 +1683,18 @@ export function App() {
             <IconChat />
             <span>Chat</span>
           </button>
+          <button className={`nav-item ${view === 'tasks' ? 'active' : ''}`} type="button" onClick={() => setView('tasks')}>
+            <IconList />
+            <span>Tasks</span>
+          </button>
+          <button className={`nav-item ${view === 'background' ? 'active' : ''}`} type="button" onClick={() => setView('background')}>
+            <IconLayers />
+            <span>Background</span>
+          </button>
+          <button className={`nav-item ${view === 'cron' ? 'active' : ''}`} type="button" onClick={() => setView('cron')}>
+            <IconClock />
+            <span>Cron</span>
+          </button>
           <button className={`nav-item ${view === 'trajectory' ? 'active' : ''}`} type="button" onClick={() => setView('trajectory')}>
             <IconRoute />
             <span>Trajectory</span>
@@ -1539,6 +1702,10 @@ export function App() {
           <button className={`nav-item ${view === 'gateways' ? 'active' : ''}`} type="button" onClick={() => setView('gateways')}>
             <IconPlug />
             <span>Gateways</span>
+          </button>
+          <button className={`nav-item ${view === 'plugins' ? 'active' : ''}`} type="button" onClick={() => setView('plugins')}>
+            <IconPuzzle />
+            <span>Plugins</span>
           </button>
           <button className={`nav-item ${view === 'skills' ? 'active' : ''}`} type="button" onClick={() => setView('skills')}>
             <IconSkill />
@@ -1574,11 +1741,26 @@ export function App() {
           </button>
         </div>
 
-        <div className="chat-list">
+        <div
+          className="chat-list"
+          ref={chatListRef}
+          onScroll={(event) => {
+            const start = Math.max(0, Math.floor(event.currentTarget.scrollTop / SESSION_ROW) - SESSION_OVERSCAN);
+            setSessionWindowStart((prev) => (prev === start ? prev : start));
+          }}
+        >
           {sessionsError ? <div className="empty-line error-text">{sessionsError}</div> : null}
           {!sessionsLoading && !sessions.length ? <div className="empty-line">No chats yet</div> : null}
-          {sessions.slice(0, 20).map((item) => (
-            <div className={`chat-item ${item.id === session ? 'active' : ''}`} key={item.id}>
+          {(() => {
+            const visibleCount = Math.min(sessions.length, SESSION_OVERSCAN * 2 + 24);
+            const start = Math.min(sessionWindowStart, Math.max(0, sessions.length - visibleCount));
+            const end = Math.min(sessions.length, start + visibleCount);
+            const visible = sessions.slice(start, end);
+            return (
+              <>
+                <div style={{ height: start * SESSION_ROW }} />
+                {visible.map((item) => (
+            <div className={`chat-item ${item.id === session ? 'active' : ''} ${item.pinned ? 'pinned' : ''}`} key={item.id}>
               {renamingSession === item.id ? (
                 <div className="chat-rename">
                   <input
@@ -1619,6 +1801,14 @@ export function App() {
                     </span>
                   </button>
                   <button
+                    className={`icon-button tiny chat-rename-button ${item.pinned ? 'visible' : ''}`}
+                    type="button"
+                    title={item.pinned ? 'Unpin chat' : 'Pin chat'}
+                    onClick={() => void pinSession(item.id, !item.pinned)}
+                  >
+                    <IconPin />
+                  </button>
+                  <button
                     className="icon-button tiny chat-rename-button"
                     type="button"
                     title="Rename chat"
@@ -1629,10 +1819,43 @@ export function App() {
                   >
                     <IconPencil />
                   </button>
+                  {confirmDeleteSession === item.id ? (
+                    <>
+                      <button
+                        className="icon-button tiny chat-rename-button visible"
+                        type="button"
+                        title="Confirm delete"
+                        onClick={() => void deleteSession(item.id)}
+                      >
+                        <IconCheck />
+                      </button>
+                      <button
+                        className="icon-button tiny chat-rename-button visible"
+                        type="button"
+                        title="Cancel delete"
+                        onClick={() => setConfirmDeleteSession(null)}
+                      >
+                        <IconClose />
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="icon-button tiny chat-rename-button"
+                      type="button"
+                      title="Delete chat"
+                      onClick={() => setConfirmDeleteSession(item.id)}
+                    >
+                      <IconTrash />
+                    </button>
+                  )}
                 </>
               )}
             </div>
-          ))}
+                ))}
+                <div style={{ height: Math.max(0, (sessions.length - end) * SESSION_ROW) }} />
+              </>
+            );
+          })()}
         </div>
 
         <div className="sidebar-foot">
@@ -1789,10 +2012,15 @@ export function App() {
                                     {att.type === 'image' ? (
                                       <img src={att.url} alt={att.name} />
                                     ) : (
-                                      <a href={att.url} download={att.name} className="file-attachment">
-                                        <IconFile />
-                                        {att.name}
-                                      </a>
+                                      <span className="file-attachment-row">
+                                        <a href={att.url} download={att.name} className="file-attachment">
+                                          <IconFile />
+                                          {att.name}
+                                        </a>
+                                        <a href={att.url} target="_blank" rel="noreferrer" className="icon-button tiny" title="Open">
+                                          <IconOpen />
+                                        </a>
+                                      </span>
                                     )}
                                   </div>
                                 ))}
@@ -1861,7 +2089,10 @@ export function App() {
                                 {msg.attachments.map((att, index) => (
                                   <div className="message-attachment" key={`${att.name}-${index}`}>
                                     {att.type === 'image' ? <img src={att.url} alt={att.name} /> : (
-                                      <a href={att.url} download={att.name} className="file-attachment"><IconFile />{att.name}</a>
+                                      <span className="file-attachment-row">
+                                        <a href={att.url} download={att.name} className="file-attachment"><IconFile />{att.name}</a>
+                                        <a href={att.url} target="_blank" rel="noreferrer" className="icon-button tiny" title="Open"><IconOpen /></a>
+                                      </span>
                                     )}
                                   </div>
                                 ))}
@@ -1919,6 +2150,14 @@ export function App() {
                 <Gateways fetchRuntime={fetchRuntime} pushActivity={pushActivity} pushFeed={pushFeed} />
               ) : view === 'skills' ? (
                 <Skills fetchRuntime={fetchRuntime} pushActivity={pushActivity} />
+              ) : view === 'cron' ? (
+                <Cron fetchRuntime={fetchRuntime} pushActivity={pushActivity} sessionId={session} />
+              ) : view === 'plugins' ? (
+                <Plugins fetchRuntime={fetchRuntime} pushActivity={pushActivity} />
+              ) : view === 'tasks' ? (
+                <Tasks fetchRuntime={fetchRuntime} pushActivity={pushActivity} />
+              ) : view === 'background' ? (
+                <Background fetchRuntime={fetchRuntime} pushActivity={pushActivity} />
               ) : (
                 <Trajectory
                   session={session}

@@ -48,6 +48,9 @@ export type RuntimeSession = {
   message_count?: number;
   created_at?: string;
   updated_at?: string;
+  pinned?: boolean;
+  project?: string;
+  agent_role?: string;
 };
 
 export type HistoryToolCall = {
@@ -200,6 +203,155 @@ export type CommandResult = {
 
 export type SessionsResponse = {
   sessions?: RuntimeSession[];
+  count?: number;
+  total?: number;
+  limit?: number;
+  offset?: number;
+  has_more?: boolean;
+};
+
+export type CronJob = {
+  id: string;
+  name?: string;
+  description?: string;
+  schedule?: string;
+  status?: string;
+  last_run?: string | null;
+  next_run?: string | null;
+  run_count?: number;
+  error_count?: number;
+  last_error?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  delete_after_run?: boolean;
+  expression?: string;
+  metadata?: Record<string, string>;
+};
+
+export type CronListResponse = {
+  running?: boolean;
+  count?: number;
+  jobs?: CronJob[];
+};
+
+export type InstalledPlugin = {
+  name: string;
+  version?: string;
+  description?: string;
+  source?: string;
+  ref?: string;
+  revision?: string;
+  subdir?: string;
+  digest?: string;
+  installed_at?: string;
+  enabled?: boolean;
+  trusted?: boolean;
+  requires_trust?: boolean;
+  skills?: string[];
+  commands?: string[];
+  agents?: string[];
+  mcp_servers?: string[];
+  hook_count?: number;
+  error?: string | null;
+};
+
+export type PluginListResponse = {
+  plugins?: InstalledPlugin[];
+  count?: number;
+  changes_require_restart?: boolean;
+};
+
+export type PluginChangeResponse = {
+  action?: string;
+  name?: string;
+  plugin?: InstalledPlugin | null;
+  runtime_restart_required?: boolean;
+  message?: string;
+};
+
+export type TaskRecord = {
+  id: string;
+  parent_id?: string | null;
+  session_id?: string | null;
+  execution_session_id?: string | null;
+  parent_session_id?: string | null;
+  role?: string | null;
+  source?: string;
+  mode?: string;
+  status?: string;
+  description?: string;
+  created_at?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+};
+
+export type TaskListResponse = {
+  tasks?: TaskRecord[];
+  count?: number;
+};
+
+export type BlackboardEntry = {
+  task_id?: string;
+  key?: string;
+  value?: string;
+  author?: string | null;
+  updated_at?: string | null;
+};
+
+export type BlackboardResponse = {
+  task_id?: string | null;
+  items?: BlackboardEntry[];
+};
+
+export type AutonomyQueueCounts = {
+  ready?: number;
+  in_progress?: number;
+  blocked?: number;
+  done?: number;
+};
+
+export type AutonomyPoolStats = {
+  worker_count?: number;
+  idle_workers?: number;
+  busy_workers?: number;
+  stopped_workers?: number;
+  total_tasks?: number;
+  failed_tasks?: number;
+  average_duration_ms?: number;
+  running?: boolean;
+};
+
+export type AutonomyWorker = {
+  id?: string;
+  state?: string;
+  session_id?: string | null;
+  current_task_id?: string | null;
+  current_task_title?: string | null;
+  task_count?: number;
+};
+
+export type AutonomyTaskSummary = {
+  id: string;
+  title?: string;
+  description?: string;
+  priority?: string;
+  state?: string;
+  assigned_to?: string | null;
+  session_id?: string | null;
+  result_preview?: string | null;
+  error?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type AutonomyDashboardResponse = {
+  generated_at?: string;
+  started?: boolean;
+  queue?: AutonomyQueueCounts;
+  pool?: AutonomyPoolStats;
+  workers?: AutonomyWorker[];
+  last_heartbeat?: string | null;
+  tasks?: AutonomyTaskSummary[];
   count?: number;
 };
 
