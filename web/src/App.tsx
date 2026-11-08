@@ -33,6 +33,12 @@ import {
   formatDropRejections,
   hasFilePayload,
 } from './fileAccept';
+import {
+  buildChatTimeline,
+  processFoldLabel,
+  thinkingPanelTitle,
+  type TimelineItem,
+} from './chatTimeline';
 
 type ThemeMode = 'light' | 'dark';
 type WorkspaceView =
@@ -54,6 +60,8 @@ type Bubble = ChatMessage & {
   tool?: ToolStep;
   /** Round this step belongs to (role === 'reasoning'), used to merge in the real content once it arrives. */
   round?: number;
+  /** False while the row is only the turn-status placeholder, before model text arrives. */
+  reasoningHasContent?: boolean;
 };
 
 /**
@@ -542,7 +550,18 @@ function historyToBubbles(history?: ProviderMessage[]): Bubble[] {
   for (const msg of history || []) {
     const role = normalizeBubbleRole(msg.role);
     const body = String(msg.content || '').trim();
+    const reasoning = String(msg.reasoning_content || '').trim();
     const calls = msg.tool_calls || [];
+    if (reasoning) {
+      bubbles.push({
+        id: makeId('history-reasoning'),
+        role: 'reasoning',
+        title: '思考',
+        body: reasoning,
+        meta: 'history',
+        reasoningHasContent: true,
+      });
+    }
     if (role === 'assistant' && calls.length) {
       calls.forEach((call, index) => {
         const name = call.name || 'tool';
@@ -642,7 +661,11 @@ export function App() {
   const [rawLog, setRawLog] = useState('Waiting for runtime data...');
   const [loadingDashboard, setLoadingDashboard] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sessionsOpen, setSessionsOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [thinkingOpen, setThinkingOpen] = useState<TimelineItem | null>(null);
+  const [liveSummary, setLiveSummary] = useState('');
+  const [processNotice, setProcessNotice] = useState('');
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const [copiedId, setCopiedId] = useState('');
@@ -1260,6 +1283,8 @@ export function App() {
       }));
       pushActivity('socket', 'Cancel requested', `Asked the runtime to stop the run on ${target}.`);
       pushFeed('cancel requested');
+      setLiveSummary('');
+      setProcessNotice('已取消');
       return;
     }
     disconnect(false);
@@ -1318,6 +1343,8 @@ export function App() {
         pushActivity('reasoning', `Reasoning${round}`, summary);
         // The assistant bubble is created up-front when a message is sent, so
         // steps must be spliced in before it to stay in causal order.
+        setLiveSummary(summary);
+        setProcessNotice('');
         insertStep({
           id: makeId('reasoning'),
           role: 'reasoning',
@@ -1325,6 +1352,7 @@ export function App() {
           body: summary,
           meta: nowLabel(),
           round: roundNum,
+          reasoningHasContent: true,
         });
         break;
       }
@@ -1386,6 +1414,7 @@ export function App() {
       }
       case 'stream_end': {
         cancelStreamFlush();
+        setLiveSummary('');
         const finalText = String(payload.full_response || assistantDraftRef.current || '').trim() || 'Done.';
         updateBubble(ensureAssistantBubble(), finalText, 'done', bubbleAttachments(payload.attachments));
         assistantDraftRef.current = '';
@@ -1397,6 +1426,8 @@ export function App() {
       }
       case 'error': {
         cancelStreamFlush();
+        setLiveSummary('');
+        setProcessNotice('请求失败');
         const message = String(payload.message || 'unknown error');
         pushBubble('error', 'Runtime Error', message);
         pushActivity('error', String(payload.code || 'Runtime error'), message);
@@ -1446,6 +1477,8 @@ export function App() {
 
     setComposer('');
     setAttachments([]);
+    setLiveSummary('');
+    setProcessNotice('');
     assistantDraftRef.current = '';
     assistantBubbleRef.current = pushBubble('assistant', 'LuckyAgent', '', 'streaming');
     setSocketState('running');
@@ -1615,6 +1648,8 @@ export function App() {
     ? busy ? `Working · ${socketSessionRef.current || session}` : `Connected · ${socketSessionRef.current || session}`
     : socketState === 'connecting' ? 'Connecting' : socketState === 'error' ? 'Error' : 'Offline';
   const connectionTone = connected ? 'ok' : socketState === 'error' ? 'err' : 'idle';
+  const chatTimeline = useMemo(() => buildChatTimeline(messages), [messages]);
+  const latestProcessId = [...chatTimeline].reverse().find((item) => item.kind === 'process')?.id;
 
   const composerBox = (
     <div className="composer">
@@ -1706,28 +1741,48 @@ export function App() {
   );
 
   return (
-    <div className={`app ${sidebarOpen ? '' : 'sidebar-hidden'} ${inspectorOpen ? 'inspector-open' : ''}`}>
+    <div className={`app ${sidebarOpen ? '' : 'sidebar-hidden'} ${sessionsOpen ? 'sessions-open' : ''} ${inspectorOpen ? 'inspector-open' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-head">
           <div className="brand">
             <span className="brand-mark"><LogoMark /></span>
             <span className="brand-name">LuckyAgent</span>
           </div>
-          <button className="icon-button" type="button" title="Hide sidebar" onClick={() => setSidebarOpen(false)}>
+          <button className="icon-button" type="button" title="收起导航" onClick={() => setSidebarOpen(false)}>
             <IconPanel />
           </button>
         </div>
 
-        <button className="new-chat" type="button" onClick={() => void createSession()}>
-          <IconPlus />
-          <span>New chat</span>
-        </button>
-
         <nav className="nav">
           <button className={`nav-item ${view === 'chat' ? 'active' : ''}`} type="button" onClick={() => setView('chat')}>
             <IconChat />
-            <span>Chat</span>
+            <span>聊天</span>
           </button>
+          <button className={`nav-item ${view === 'cron' ? 'active' : ''}`} type="button" onClick={() => setView('cron')}>
+            <IconClock />
+            <span>定时</span>
+          </button>
+          <button className={`nav-item ${view === 'gateways' ? 'active' : ''}`} type="button" onClick={() => setView('gateways')}>
+            <IconPlug />
+            <span>渠道</span>
+          </button>
+          <button className={`nav-item ${view === 'plugins' ? 'active' : ''}`} type="button" onClick={() => setView('plugins')}>
+            <IconPuzzle />
+            <span>插件</span>
+          </button>
+          <button className={`nav-item ${view === 'skills' ? 'active' : ''}`} type="button" onClick={() => setView('skills')}>
+            <IconSkill />
+            <span>技能</span>
+          </button>
+          <button className="nav-item" type="button" disabled title="服务器配置这次只留入口，页面还没做">
+            <IconGear />
+            <span>服务器配置</span>
+          </button>
+          <button className={`nav-item ${view === 'settings' ? 'active' : ''}`} type="button" onClick={() => setView('settings')}>
+            <IconGear />
+            <span>基础设置</span>
+          </button>
+          <div className="nav-group">更多</div>
           <button className={`nav-item ${view === 'tasks' ? 'active' : ''}`} type="button" onClick={() => setView('tasks')}>
             <IconList />
             <span>Tasks</span>
@@ -1736,29 +1791,9 @@ export function App() {
             <IconLayers />
             <span>Background</span>
           </button>
-          <button className={`nav-item ${view === 'cron' ? 'active' : ''}`} type="button" onClick={() => setView('cron')}>
-            <IconClock />
-            <span>Cron</span>
-          </button>
           <button className={`nav-item ${view === 'trajectory' ? 'active' : ''}`} type="button" onClick={() => setView('trajectory')}>
             <IconRoute />
             <span>Trajectory</span>
-          </button>
-          <button className={`nav-item ${view === 'gateways' ? 'active' : ''}`} type="button" onClick={() => setView('gateways')}>
-            <IconPlug />
-            <span>Gateways</span>
-          </button>
-          <button className={`nav-item ${view === 'plugins' ? 'active' : ''}`} type="button" onClick={() => setView('plugins')}>
-            <IconPuzzle />
-            <span>Plugins</span>
-          </button>
-          <button className={`nav-item ${view === 'skills' ? 'active' : ''}`} type="button" onClick={() => setView('skills')}>
-            <IconSkill />
-            <span>Skills</span>
-          </button>
-          <button className={`nav-item ${view === 'settings' ? 'active' : ''}`} type="button" onClick={() => setView('settings')}>
-            <IconGear />
-            <span>Settings</span>
           </button>
           <button className={`nav-item ${view === 'memory' ? 'active' : ''}`} type="button" onClick={() => setView('memory')}>
             <IconGraph />
@@ -1766,6 +1801,33 @@ export function App() {
           </button>
         </nav>
 
+        <div className="sidebar-foot">
+          <button className={`status-chip ${connectionTone}`} type="button" onClick={() => setConnectionOpen(true)}>
+            <span className="status-dot" />
+            <span>{connectionLabel}</span>
+          </button>
+          <button
+            className="icon-button"
+            type="button"
+            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          >
+            {theme === 'dark' ? <IconSun /> : <IconMoon />}
+          </button>
+        </div>
+      </aside>
+
+      <aside className="session-pane" aria-label="会话">
+        <div className="sidebar-head">
+          <span className="brand-name">会话</span>
+          <button className="icon-button" type="button" title="收起会话" onClick={() => setSessionsOpen(false)}>
+            <IconPanel />
+          </button>
+        </div>
+        <button className="new-chat" type="button" onClick={() => void createSession()}>
+          <IconPlus />
+          <span>新建会话</span>
+        </button>
         <div className="sidebar-search">
           <IconSearch />
           <input
@@ -1774,13 +1836,13 @@ export function App() {
             onKeyDown={(event) => {
               if (event.key === 'Enter') void loadSessions();
             }}
-            placeholder="Search chats"
+            placeholder="搜索会话"
             spellCheck={false}
           />
         </div>
 
         <div className="sidebar-label">
-          <span>Recents</span>
+          <span>最近</span>
           <button className="text-button" type="button" onClick={() => void loadSessions()}>
             {sessionsLoading ? 'Syncing' : 'Sync'}
           </button>
@@ -1902,28 +1964,13 @@ export function App() {
             );
           })()}
         </div>
-
-        <div className="sidebar-foot">
-          <button className={`status-chip ${connectionTone}`} type="button" onClick={() => setConnectionOpen(true)}>
-            <span className="status-dot" />
-            <span>{connectionLabel}</span>
-          </button>
-          <button
-            className="icon-button"
-            type="button"
-            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
-            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-          >
-            {theme === 'dark' ? <IconSun /> : <IconMoon />}
-          </button>
-        </div>
       </aside>
 
       <main className="main">
         <header className="topbar">
           <div className="topbar-left">
             {!sidebarOpen ? (
-              <button className="icon-button" type="button" title="Show sidebar" onClick={() => setSidebarOpen(true)}>
+              <button className="icon-button" type="button" title="打开导航" onClick={() => setSidebarOpen(true)}>
                 <IconPanel />
               </button>
             ) : null}
@@ -1942,6 +1989,11 @@ export function App() {
             <button className="icon-button" type="button" title="Refresh runtime data" onClick={() => void loadDashboard()} disabled={loadingDashboard}>
               <IconRefresh />
             </button>
+            {!sessionsOpen ? (
+              <button className="icon-button" type="button" title="打开会话" onClick={() => setSessionsOpen(true)}>
+                <IconList />
+              </button>
+            ) : null}
             <button
               className={`icon-button ${inspectorOpen ? 'active' : ''}`}
               type="button"
@@ -2050,12 +2102,35 @@ export function App() {
                       </button>
                     </div>
                   ) : null}
-                  {messages.map((msg) => {
+                  {chatTimeline.map((item) => {
+                    if (item.kind === 'process') {
+                      const responding = busy && item.id === latestProcessId;
+                      const label = processFoldLabel({
+                        steps: item.steps,
+                        responding,
+                        liveSummary,
+                        processNotice,
+                        ownsTurn: item.id === latestProcessId,
+                      });
+                      return (
+                        <button
+                          className={`process-fold ${responding ? 'running' : ''}`}
+                          type="button"
+                          key={item.id}
+                          onClick={() => setThinkingOpen(item)}
+                        >
+                          <span className="process-pulse" />
+                          <span>{label}</span>
+                          <span className="process-chevron" aria-hidden="true">›</span>
+                        </button>
+                      );
+                    }
+                    const msg = item.message;
                     if (msg.role === 'user') {
                       return (
                         <div className="turn user" key={msg.id}>
                           <div className="user-bubble">
-                            <Markdown source={msg.body} />
+                            <Markdown source={msg.body || ''} />
                             {msg.attachments?.length ? (
                               <div className="message-attachments">
                                 {msg.attachments.map((att, index) => (
@@ -2082,59 +2157,13 @@ export function App() {
                       );
                     }
 
-                    if (msg.role === 'reasoning') {
-                      return (
-                        <details className="turn step thought" key={msg.id}>
-                          <summary>
-                            <span className="step-icon"><IconThought /></span>
-                            <span className="step-name">{msg.title}</span>
-                            <span className="step-meta">{msg.meta}</span>
-                          </summary>
-                          <div className="step-body">
-                            <Markdown source={msg.body} />
-                          </div>
-                        </details>
-                      );
-                    }
-
-                    if (msg.role === 'tool_call') {
-                      const tool = msg.tool;
-                      const state = !tool?.done ? 'running' : tool.success === false ? 'failed' : tool.success === true ? 'ok' : 'done';
-                      return (
-                        <details className={`turn step tool-step ${state}`} key={msg.id}>
-                          <summary>
-                            <span className="step-icon"><IconTool /></span>
-                            <span className="step-name">{tool?.name || msg.title}</span>
-                            <span className={`step-state ${state}`}>
-                              {state === 'running' ? 'running' : state === 'failed' ? 'failed' : 'done'}
-                            </span>
-                          </summary>
-                          <div className="step-body">
-                            {tool?.args ? (
-                              <div className="step-payload">
-                                <span>Input</span>
-                                <pre>{tool.args}</pre>
-                              </div>
-                            ) : null}
-                            {tool?.output ? (
-                              <div className="step-payload">
-                                <span>{tool.success === false ? 'Error' : 'Result'}</span>
-                                <pre>{tool.output}</pre>
-                              </div>
-                            ) : null}
-                            {!tool?.args && !tool?.output ? <p className="muted">No payload reported.</p> : null}
-                          </div>
-                        </details>
-                      );
-                    }
-
                     if (msg.role === 'assistant') {
                       const streaming = msg.meta === 'streaming';
                       return (
                         <div className="turn assistant" key={msg.id}>
                           <div className="assistant-avatar"><LogoMark /></div>
                           <div className="assistant-body">
-                            {msg.body ? <Markdown source={msg.body} /> : <span className="typing"><i /><i /><i /></span>}
+                            {msg.body ? <Markdown source={msg.body || ''} /> : <span className="typing"><i /><i /><i /></span>}
                             {msg.attachments?.length ? (
                               <div className="message-attachments">
                                 {msg.attachments.map((att, index) => (
@@ -2151,7 +2180,7 @@ export function App() {
                             ) : null}
                             {msg.body && !streaming ? (
                               <div className="turn-actions">
-                                <button className="icon-button tiny" type="button" title="Copy" onClick={() => void copyMessage(msg.id, msg.body)}>
+                                <button className="icon-button tiny" type="button" title="Copy" onClick={() => void copyMessage(msg.id, msg.body || '')}>
                                   {copiedId === msg.id ? <IconCheck /> : <IconCopy />}
                                 </button>
                               </div>
@@ -2169,7 +2198,7 @@ export function App() {
                             <small>{msg.meta}</small>
                           </div>
                           <div className="note-body">
-                            <Markdown source={msg.body} />
+                            <Markdown source={msg.body || ''} />
                           </div>
                         </div>
                       </div>
@@ -2177,6 +2206,40 @@ export function App() {
                   })}
                 </div>
               )}
+              {thinkingOpen && thinkingOpen.kind === 'process' ? (
+                <div className="thinking-sheet" role="dialog" aria-label="思考过程">
+                  <div className="thinking-head">
+                    <strong>{thinkingPanelTitle(thinkingOpen.steps)}</strong>
+                    <button className="icon-button" type="button" title="关闭" onClick={() => setThinkingOpen(null)}>
+                      <IconClose />
+                    </button>
+                  </div>
+                  <div className="thinking-body">
+                    {thinkingOpen.steps.map((step) => {
+                      if (step.role === 'reasoning') {
+                        return (
+                          <div className="thinking-step" key={step.id}>
+                            {step.round && step.round > 1 ? <div className="thinking-round">第 {step.round} 轮</div> : null}
+                            <Markdown source={step.body || ''} />
+                          </div>
+                        );
+                      }
+                      const tool = step.tool;
+                      const state = !tool?.done ? 'running' : tool?.success === false ? 'failed' : 'done';
+                      return (
+                        <details className="thinking-step tool-step" key={step.id}>
+                          <summary>
+                            <span>{tool?.name || step.title || '工具'}</span>
+                            <span className={`step-state ${state}`}>{state === 'running' ? '运行中' : state === 'failed' ? '失败' : '完成'}</span>
+                          </summary>
+                          {tool?.args ? <pre>{tool.args}</pre> : null}
+                          {tool?.output ? <pre>{tool.output}</pre> : null}
+                        </details>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             <div className="composer-dock">

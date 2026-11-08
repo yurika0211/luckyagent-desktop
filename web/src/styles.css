@@ -257,6 +257,23 @@ svg {
   margin-left: calc(var(--sidebar-w) * -1);
 }
 
+.session-pane {
+  order: 3;
+  flex: 0 0 var(--sidebar-w);
+  width: var(--sidebar-w);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 10px;
+  background: var(--bg-side);
+  border-left: 1px solid var(--line-soft);
+  transition: margin-right 220ms ease;
+}
+
+.app:not(.sessions-open) .session-pane {
+  margin-right: calc(var(--sidebar-w) * -1);
+}
+
 .main {
   flex: 1 1 auto;
   min-width: 0;
@@ -373,6 +390,18 @@ svg {
   background: var(--hover-strong);
   color: var(--text);
   font-weight: 500;
+}
+
+.nav-item:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.nav-group {
+  margin: 10px 8px 2px;
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: 0.04em;
 }
 
 .sidebar-search {
@@ -1301,6 +1330,83 @@ svg {
   border-top: 1px solid var(--line-soft);
   padding-top: 11px;
   animation: disclose 180ms var(--ease) both;
+}
+
+.process-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(760px, 100%);
+  margin: 2px auto;
+  padding: 7px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.process-fold.running {
+  color: var(--accent);
+}
+
+.process-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+
+.process-chevron {
+  margin-left: auto;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.thinking-sheet {
+  position: absolute;
+  right: 16px;
+  bottom: 92px;
+  z-index: 20;
+  width: min(420px, calc(100% - 32px));
+  max-height: min(560px, 70%);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.thinking-head,
+.thinking-step {
+  padding: 12px 14px;
+}
+
+.thinking-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.thinking-body {
+  overflow: auto;
+}
+
+.thinking-round {
+  color: var(--text-3);
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.thinking-step pre {
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 
 .thought .step-body {
@@ -3599,6 +3705,15 @@ a:focus-visible {
     top: 0;
     bottom: 0;
     z-index: 35;
+    box-shadow: var(--shadow);
+  }
+
+  .session-pane {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 34;
     box-shadow: var(--shadow);
   }
 
