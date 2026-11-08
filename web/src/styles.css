@@ -343,6 +343,9 @@ svg {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  max-height: 42vh;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 
 .nav-item {
@@ -478,8 +481,91 @@ svg {
 }
 
 .chat-item:hover .chat-rename-button,
-.chat-item:focus-within .chat-rename-button {
+.chat-item:focus-within .chat-rename-button,
+.chat-rename-button.visible {
   opacity: 1;
+}
+
+.chat-item.pinned .chat-title::before {
+  content: "📌 ";
+  font-size: 11px;
+}
+
+.file-attachment-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.runtime-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.runtime-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.runtime-card p {
+  margin: 0 0 8px;
+}
+
+.runtime-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.runtime-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.runtime-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.runtime-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.runtime-board {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.runtime-board-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+}
+
+.runtime-preview {
+  margin: 0;
+  max-height: 12rem;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--code-bg);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  white-space: pre-wrap;
 }
 
 .chat-rename {
@@ -2063,6 +2149,7 @@ svg {
 }
 
 .field input,
+.field textarea,
 .gw-form input {
   width: 100%;
   padding: 9px 12px;
@@ -2083,6 +2170,11 @@ svg {
 .field input:hover,
 .gw-form input:hover {
   border-color: var(--line-strong);
+}
+
+.field textarea {
+  min-height: 4.5rem;
+  resize: vertical;
 }
 
 .field input:focus,
