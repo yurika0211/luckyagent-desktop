@@ -35,6 +35,7 @@ import {
 } from './fileAccept';
 import {
   buildChatTimeline,
+  initialRails,
   processFoldLabel,
   thinkingPanelTitle,
   type TimelineItem,
@@ -660,8 +661,8 @@ export function App() {
   const [composer, setComposer] = useState('');
   const [rawLog, setRawLog] = useState('Waiting for runtime data...');
   const [loadingDashboard, setLoadingDashboard] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [sessionsOpen, setSessionsOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => initialRails(window.innerWidth).nav);
+  const [sessionsOpen, setSessionsOpen] = useState(() => initialRails(window.innerWidth).sessions);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [thinkingOpen, setThinkingOpen] = useState<TimelineItem | null>(null);
   const [liveSummary, setLiveSummary] = useState('');
