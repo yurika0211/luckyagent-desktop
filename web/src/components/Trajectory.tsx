@@ -18,7 +18,7 @@ function formatDuration(duration?: number): string {
 
 function formatPayload(value?: string): string {
   const text = value?.trim();
-  if (!text) return 'No data recorded.';
+  if (!text) return '没有记录。';
   try {
     return JSON.stringify(JSON.parse(text), null, 2);
   } catch {
@@ -55,7 +55,7 @@ export function Trajectory({ session, fetchRuntime, pushActivity, onOpenChat }: 
       const id = session.trim();
       if (!id) {
         setTrace(null);
-        setError('Select a session to inspect its trajectory.');
+        setError('先选择一个会话，才能查看这轮轨迹。');
         return;
       }
 
@@ -71,7 +71,7 @@ export function Trajectory({ session, fetchRuntime, pushActivity, onOpenChat }: 
           const message = String(loadError);
           setTrace(null);
           setError(message);
-          pushActivity('error', 'Trajectory unavailable', message);
+          pushActivity('error', '轨迹不可用', message);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -104,64 +104,64 @@ export function Trajectory({ session, fetchRuntime, pushActivity, onOpenChat }: 
   }
 
   const visibleLabel = filteredRecords.length === records.length
-    ? `${records.length} calls`
-    : `${filteredRecords.length} of ${records.length} calls`;
+    ? `${records.length} 次调用`
+    : `${filteredRecords.length} / ${records.length} 次调用`;
 
   return (
     <div className="trajectory">
       <header className="trajectory-head">
         <div>
-          <div className="eyebrow">Session observability</div>
-          <h2>Tool trajectory</h2>
-          <p>{session || 'No session selected'}</p>
+          <div className="eyebrow">本轮</div>
+          <h2>本轮轨迹</h2>
+          <p>{session || '还没有选择会话'}</p>
         </div>
         <div className="trajectory-actions">
           <button className="ghost" type="button" onClick={onOpenChat}>
-            Open chat
+            打开聊天
           </button>
           <button className="ghost" type="button" onClick={() => setRefreshKey((value) => value + 1)} disabled={loading}>
-            {loading ? 'Refreshing' : 'Refresh'}
+            {loading ? '正在刷新' : '刷新'}
           </button>
           <button className="primary" type="button" onClick={exportTrace} disabled={!trace}>
-            Export JSON
+            导出 JSON
           </button>
         </div>
       </header>
 
-      <section className="trajectory-summary" aria-label="Tool trajectory summary">
+      <section className="trajectory-summary" aria-label="本轮轨迹摘要">
         <div>
-          <span>Total calls</span>
+          <span>调用次数</span>
           <strong>{trace?.total_calls ?? records.length}</strong>
         </div>
         <div>
-          <span>Successful</span>
+          <span>成功</span>
           <strong className="success-text">{trace?.successes ?? records.filter((record) => record.success).length}</strong>
         </div>
         <div>
-          <span>Failed</span>
+          <span>失败</span>
           <strong className="failure-text">{trace?.failures ?? records.filter((record) => !record.success).length}</strong>
         </div>
         <div>
-          <span>Success rate</span>
+          <span>成功率</span>
           <strong>{rateLabel(trace?.success_rate)}</strong>
         </div>
       </section>
 
-      <section className="trajectory-toolbar" aria-label="Trajectory filters">
+      <section className="trajectory-toolbar" aria-label="轨迹筛选">
         <label className="trajectory-search">
-          <span>Search</span>
+          <span>搜索</span>
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Tool, annotation, input, or result"
+            placeholder="工具、注释、输入或结果"
             spellCheck={false}
           />
         </label>
-        <div className="trace-filter-group" aria-label="Result filter">
+        <div className="trace-filter-group" aria-label="结果筛选">
           {([
-            ['all', 'All'],
-            ['success', 'Successful'],
-            ['failure', 'Failed'],
+            ['all', '全部'],
+            ['success', '成功'],
+            ['failure', '失败'],
           ] as const).map(([value, label]) => (
             <button
               className={`trace-filter ${filter === value ? 'active' : ''}`}
@@ -179,19 +179,19 @@ export function Trajectory({ session, fetchRuntime, pushActivity, onOpenChat }: 
       {error ? <div className="trajectory-empty error-text">{error}</div> : null}
       {!error && !loading && records.length === 0 ? (
         <div className="trajectory-empty">
-          <strong>No tool calls recorded</strong>
-          <span>Tool activity will appear here after this session runs tools.</span>
+          <strong>这轮还没有轨迹</strong>
+          <span>这轮调用工具之后，记录会出现在这里。</span>
         </div>
       ) : null}
       {!error && !loading && records.length > 0 && filteredRecords.length === 0 ? (
-        <div className="trajectory-empty">No calls match the current filters.</div>
+        <div className="trajectory-empty">当前筛选下没有匹配的调用。</div>
       ) : null}
 
       {filteredRecords.length > 0 ? (
         <section className="trajectory-list" aria-label={visibleLabel}>
           <div className="trajectory-list-head">
             <span>{visibleLabel}</span>
-            <span>Most recent session record last</span>
+            <span>最近的记录在最后</span>
           </div>
           {filteredRecords.map((record, index) => (
             <article className={`trajectory-event ${record.success ? 'success' : 'failure'}`} key={`${record.name}-${index}-${record.arguments || ''}`}>
@@ -203,7 +203,7 @@ export function Trajectory({ session, fetchRuntime, pushActivity, onOpenChat }: 
                   <div>
                     <span className="trajectory-tool-name">{record.name || 'unnamed tool'}</span>
                     <span className={`trace-state ${record.success ? 'success' : 'failure'}`}>
-                      {record.success ? 'Succeeded' : 'Failed'}
+                      {record.success ? '成功' : '失败'}
                     </span>
                   </div>
                   <small>{formatDuration(record.duration_ms)}</small>
@@ -211,14 +211,14 @@ export function Trajectory({ session, fetchRuntime, pushActivity, onOpenChat }: 
                 <p>{record.annotation || `Called ${record.name || 'a tool'}.`}</p>
                 {record.error ? <div className="trace-error">{record.error}</div> : null}
                 <details className="trajectory-details">
-                  <summary>Inspect input and result</summary>
+                  <summary>查看输入和结果</summary>
                   <div className="trajectory-payloads">
                     <section>
-                      <span>Input</span>
+                      <span>输入</span>
                       <pre>{formatPayload(record.arguments)}</pre>
                     </section>
                     <section>
-                      <span>{record.success ? 'Result' : 'Failure detail'}</span>
+                      <span>{record.success ? '结果' : '失败详情'}</span>
                       <pre>{formatPayload(record.result || record.error)}</pre>
                     </section>
                   </div>

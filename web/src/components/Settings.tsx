@@ -11,13 +11,13 @@ type RuntimeConfig = Record<string, any>;
 type ModelKind = 'chat' | 'vision' | 'embedding' | 'transcription' | 'image' | 'tts' | 'reranker';
 
 const MODEL_KINDS: Array<{ id: ModelKind; label: string; detail: string }> = [
-  { id: 'chat', label: 'Chat', detail: 'Agent reasoning and replies' },
-  { id: 'vision', label: 'Vision', detail: 'Image understanding when the chat model cannot see images' },
-  { id: 'embedding', label: 'Embedding', detail: 'RAG and memory vectors' },
-  { id: 'transcription', label: 'Transcription', detail: 'Audio to text' },
-  { id: 'image', label: 'Image generation', detail: 'Image creation' },
-  { id: 'tts', label: 'Text to speech', detail: 'Speech synthesis' },
-  { id: 'reranker', label: 'Reranker', detail: 'RAG result ranking' },
+  { id: 'chat', label: '对话', detail: '代理推理和回复' },
+  { id: 'vision', label: '视觉', detail: '对话模型看不到图时的图像理解' },
+  { id: 'embedding', label: '嵌入', detail: '检索和记忆向量' },
+  { id: 'transcription', label: '转写', detail: '音频转文字' },
+  { id: 'image', label: '图像生成', detail: '生成图片' },
+  { id: 'tts', label: '语音合成', detail: '文字转语音' },
+  { id: 'reranker', label: '重排序', detail: '检索结果排序' },
 ];
 
 function asObject(value: unknown): Record<string, any> {
@@ -63,7 +63,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
     } catch (loadError) {
       const message = String(loadError);
       setError(message);
-      pushActivity('error', 'Load config failed', message);
+      pushActivity('error', '读取配置失败', message);
     } finally {
       setLoading(false);
     }
@@ -108,7 +108,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
     const chatModel = String(models.chat || '').trim();
     const chatProvider = String(asObject(endpoints.chat).provider || '').trim();
     if (!chatModel || !chatProvider) {
-      setError('Chat model and provider are required before saving.');
+      setError('保存前需要填写对话模型和提供方。');
       return;
     }
     setSaving(true);
@@ -122,11 +122,11 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
       const saved = await response.json() as RuntimeConfig;
       setConfig(saved);
       setAdvancedText(prettyConfig(saved));
-      pushActivity('status', 'Config saved', 'Changes are active for subsequent requests. Sensitive values remain hidden.');
+      pushActivity('status', '配置已保存', '之后的请求会使用新配置。敏感值仍然隐藏。');
     } catch (saveError) {
       const message = String(saveError);
       setError(message);
-      pushActivity('error', 'Save config failed', message);
+      pushActivity('error', '保存配置失败', message);
     } finally {
       setSaving(false);
     }
@@ -135,7 +135,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
   function applyAdvanced() {
     try {
       const parsed = JSON.parse(advancedText) as RuntimeConfig;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Configuration must be a JSON object.');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('配置必须是一个 JSON 对象。');
       setConfig(parsed);
       setError('');
     } catch (parseError) {
@@ -151,7 +151,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
     link.download = 'luckyagent-config-redacted.json';
     link.click();
     URL.revokeObjectURL(url);
-    pushActivity('status', 'Config exported', 'Export contains no API keys, tokens, or authorization headers.');
+    pushActivity('status', '已导出配置', '导出内容不含 API 密钥、令牌或授权头。');
   }
 
   function importConfig(event: ChangeEvent<HTMLInputElement>) {
@@ -161,7 +161,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result || '')) as RuntimeConfig;
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Import must contain a JSON object.');
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('导入内容必须包含一个 JSON 对象。');
         setConfig(parsed);
         setAdvancedText(prettyConfig(parsed));
         setError('');
@@ -176,7 +176,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
   if (loading) {
     return (
       <section className="settings-panel" aria-busy="true">
-        <div className="settings-loading">Loading configuration…</div>
+        <div className="settings-loading">正在读取配置…</div>
       </section>
     );
   }
@@ -187,46 +187,46 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
     <form className="settings-panel" onSubmit={saveConfig}>
       <header className="page-head">
         <div className="page-head-text">
-          <span className="eyebrow">Runtime</span>
-          <h2>Configuration</h2>
+          <span className="eyebrow">此设备</span>
+          <h2>基础设置</h2>
           <p className="settings-desc">
-            Changes apply to future requests. Existing API keys are never sent back to this browser.
+            此设备的连接、外观与通知。已有的 API 密钥不会回传到这个窗口。
           </p>
         </div>
         <div className="panel-actions">
-          <button className="ghost" type="button" onClick={() => void loadConfig()}>Reload</button>
-          <button className="ghost" type="button" onClick={exportConfig}>Export safe copy</button>
+          <button className="ghost" type="button" onClick={() => void loadConfig()}>重新加载</button>
+          <button className="ghost" type="button" onClick={exportConfig}>导出安全副本</button>
           <label className="ghost import-button">
-            Import
+            导入
             <input type="file" accept="application/json" onChange={importConfig} />
           </label>
-          <button className="primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save and apply'}</button>
+          <button className="primary" type="submit" disabled={saving}>{saving ? '正在保存…' : '保存并应用'}</button>
         </div>
       </header>
 
       <div ref={errorRef} className="settings-error" role="alert" tabIndex={-1} hidden={!error}>{error}</div>
-      <p className="settings-live" role="status">{saving ? 'Saving configuration. Please wait.' : ''}</p>
+      <p className="settings-live" role="status">{saving ? '正在保存配置，请稍候。' : ''}</p>
 
       <section className="settings-section" aria-labelledby="models-heading">
         <div className="section-head">
           <div>
-            <h3 id="models-heading">Models</h3>
+            <h3 id="models-heading">模型</h3>
             <p className="settings-desc">
-              Each purpose can use its own provider, endpoint, protocol, and credential.
+              每种用途可以单独指定提供方、地址、协议和凭证。
             </p>
           </div>
-          <span className="section-count">{configuredCount} of {MODEL_KINDS.length} configured</span>
+          <span className="section-count">已配置 {configuredCount} / {MODEL_KINDS.length}</span>
         </div>
 
         <label className="field" htmlFor="vision-mode">
-          <span>Image understanding</span>
+          <span>图像理解</span>
           <select id="vision-mode" value={String(asObject(config.models).vision_mode || 'auto')}
             onChange={(event) => updateNested('models', 'vision_mode', event.target.value)}>
-            <option value="auto">Automatic — use the chat model when it supports images</option>
-            <option value="external">Always use the separate vision model</option>
+            <option value="auto">自动：对话模型支持看图时直接使用</option>
+            <option value="external">始终使用单独的视觉模型</option>
           </select>
         </label>
-        <p className="settings-desc">Automatic mode sends each image directly to a vision-capable chat model. Otherwise, the separate vision model supplies a text description.</p>
+        <p className="settings-desc">自动模式把每张图直接发给能看图的对话模型。否则由单独的视觉模型提供文字描述。</p>
         <div className="model-grid">
           {MODEL_KINDS.map(({ id, label, detail }) => {
             const endpoint = asObject(endpoints[id]);
@@ -242,38 +242,38 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
                     <h4 id={`model-head-${id}`}>{label}</h4>
                     <p>{detail}</p>
                   </div>
-                  <span className={`model-state ${isSet ? 'on' : 'off'}`}>{isSet ? 'Active' : 'Not set'}</span>
+                  <span className={`model-state ${isSet ? 'on' : 'off'}`}>{isSet ? '已启用' : '未设置'}</span>
                 </div>
 
                 <label className="field" htmlFor={`model-${id}`}>
-                  <span>Model ID</span>
+                  <span>模型 ID</span>
                   <input
                     id={`model-${id}`}
                     name={`model-${id}`}
                     value={modelID}
                     onChange={(event) => updateModel(id, event.target.value)}
-                    placeholder="Not configured"
+                    placeholder="未配置"
                     spellCheck={false}
                   />
                 </label>
 
                 <details className="disclosure">
-                  <summary>Connection settings</summary>
+                  <summary>连接</summary>
                   <div className="disclosure-body">
                     <label className="field" htmlFor={`provider-${id}`}>
-                      <span>Provider</span>
+                      <span>提供方</span>
                       <input id={`provider-${id}`} name={`provider-${id}`} value={provider} onChange={(event) => updateEndpoint(id, 'provider', event.target.value)} placeholder="openai" spellCheck={false} />
                     </label>
                     <label className="field" htmlFor={`base-${id}`}>
-                      <span>API base</span>
+                      <span>API 地址</span>
                       <input id={`base-${id}`} name={`base-${id}`} value={base} onChange={(event) => updateEndpoint(id, 'api_base', event.target.value)} placeholder="https://api.example.com/v1" spellCheck={false} />
                     </label>
                     <label className="field" htmlFor={`key-${id}`}>
-                      <span>New API key</span>
-                      <input id={`key-${id}`} name={`key-${id}`} type="password" autoComplete="off" placeholder="Leave blank to keep the current key" onChange={(event) => updateEndpoint(id, 'api_key', event.target.value)} />
+                      <span>新 API 密钥</span>
+                      <input id={`key-${id}`} name={`key-${id}`} type="password" autoComplete="off" placeholder="留空则保留当前密钥" onChange={(event) => updateEndpoint(id, 'api_key', event.target.value)} />
                     </label>
                     <label className="field" htmlFor={`protocol-${id}`}>
-                      <span>Protocol</span>
+                      <span>协议</span>
                       <input id={`protocol-${id}`} name={`protocol-${id}`} value={protocol} onChange={(event) => updateEndpoint(id, 'protocol', event.target.value)} placeholder="chat_completions or responses" spellCheck={false} />
                     </label>
                   </div>
@@ -287,25 +287,25 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
       <section className="settings-section" aria-labelledby="agent-heading">
         <div className="section-head">
           <div>
-            <h3 id="agent-heading">Agent and server</h3>
-            <p className="settings-desc">Limits for a single turn, and the address the local API listens on.</p>
+            <h3 id="agent-heading">代理与服务</h3>
+            <p className="settings-desc">单轮限制，以及本地 API 监听的地址。</p>
           </div>
         </div>
         <div className="settings-card settings-grid">
           <label className="field" htmlFor="agent-timeout">
-            <span>Agent timeout</span>
+            <span>代理超时</span>
             <input id="agent-timeout" type="number" min="1" value={Number(asObject(config.agent).timeout_seconds || 60)} onChange={(event) => updateNested('agent', 'timeout_seconds', Number(event.target.value))} />
-            <small>Seconds before a turn is abandoned.</small>
+            <small>一轮超过这个秒数就放弃。</small>
           </label>
           <label className="field" htmlFor="agent-iterations">
-            <span>Maximum iterations</span>
+            <span>最大迭代</span>
             <input id="agent-iterations" type="number" min="1" value={Number(asObject(config.agent).max_iterations || 10)} onChange={(event) => updateNested('agent', 'max_iterations', Number(event.target.value))} />
-            <small>Tool-calling rounds allowed per turn.</small>
+            <small>每轮允许的工具调用次数。</small>
           </label>
           <label className="field" htmlFor="server-address">
-            <span>Local server address</span>
+            <span>本地服务地址</span>
             <input id="server-address" value={String(asObject(config.server).addr || '')} onChange={(event) => updateNested('server', 'addr', event.target.value)} spellCheck={false} />
-            <small>Restart the runtime to apply.</small>
+            <small>重启运行时后生效。</small>
           </label>
         </div>
       </section>
@@ -313,9 +313,9 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
       <section className="settings-section" aria-labelledby="react-summary-heading">
         <div className="section-head">
           <div>
-            <h3 id="react-summary-heading">React round summaries</h3>
+            <h3 id="react-summary-heading">每轮摘要</h3>
             <p className="settings-desc">
-              When enabled, the WebSocket chat produces a short user-facing summary after each tool round, using the same presentation-prompt pattern as Telegram.
+              开启后，WebSocket 聊天会在每一轮工具调用后给出一段面向用户的短摘要，呈现方式和 Telegram 相同。
             </p>
           </div>
         </div>
@@ -327,10 +327,10 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
               checked={Boolean(asObject(config.server).progress_summary_with_llm)}
               onChange={(event) => updateNested('server', 'progress_summary_with_llm', event.target.checked)}
             />
-            <span>Generate an LLM summary for each completed round</span>
+            <span>每一轮结束后生成一段模型摘要</span>
           </label>
           <label className="field" htmlFor="react-summary-prompt">
-            <span>Summary presentation prompt</span>
+            <span>摘要呈现提示</span>
             <textarea
               id="react-summary-prompt"
               rows={6}
@@ -338,7 +338,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
               onChange={(event) => updateNested('server', 'progress_summary_prompt', event.target.value)}
               placeholder="使用简体中文，每次写 1–2 句，说明已完成的检查、当前结论和下一步。"
             />
-            <small>Leave blank to use the built-in concise, evidence-based style. This controls presentation only; hidden reasoning is never exposed.</small>
+            <small>留空则使用内置的简短、基于证据的风格。这里只控制呈现方式，不会暴露隐藏推理。</small>
           </label>
         </div>
       </section>
@@ -346,18 +346,18 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
       <section className="settings-section" aria-labelledby="advanced-heading">
         <div className="section-head">
           <div>
-            <h3 id="advanced-heading">Advanced</h3>
-            <p className="settings-desc">Gateways, RAG, memory, autonomy, and hooks are edited as raw JSON.</p>
+            <h3 id="advanced-heading">高级</h3>
+            <p className="settings-desc">渠道、检索、记忆、自主任务和钩子以原始 JSON 编辑。</p>
           </div>
         </div>
         <details className="settings-card advanced-config">
-          <summary>Edit configuration JSON</summary>
+          <summary>编辑配置 JSON</summary>
           <div className="disclosure-body">
             <label className="field" htmlFor="advanced-json">
-              <span>Configuration JSON</span>
+              <span>配置 JSON</span>
               <textarea id="advanced-json" value={advancedText} onChange={(event) => setAdvancedText(event.target.value)} spellCheck={false} rows={18} />
             </label>
-            <button className="ghost" type="button" onClick={applyAdvanced}>Use JSON in form</button>
+            <button className="ghost" type="button" onClick={applyAdvanced}>把 JSON 填回表单</button>
           </div>
         </details>
       </section>

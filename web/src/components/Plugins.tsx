@@ -38,7 +38,7 @@ export function Plugins({ fetchRuntime, pushActivity }: PluginsProps) {
       setRestartHint(Boolean(payload.changes_require_restart));
     } catch (err) {
       setError(String(err));
-      pushActivity('error', 'Plugins unavailable', String(err));
+      pushActivity('error', '插件不可用', String(err));
     } finally {
       setLoading(false);
     }
@@ -115,16 +115,16 @@ export function Plugins({ fetchRuntime, pushActivity }: PluginsProps) {
     <div className="runtime-page">
       <header className="page-head">
         <div className="page-head-text">
-          <span className="eyebrow">Runtime</span>
-          <h2>Plugins</h2>
+          <span className="eyebrow">运行时</span>
+          <h2>插件</h2>
           <p className="settings-desc">
-            Install from a git URL or a directory on this computer. Enable/disable is saved for the next restart.
-            {restartHint ? ' Changes require a runtime restart.' : ''}
+            从 Git 地址或这台电脑上的目录安装。启用和停用会在下次重启后生效。
+            {restartHint ? ' 这些改动需要重启运行时。' : ''}
           </p>
         </div>
         <div className="panel-actions">
           <button className="ghost" type="button" onClick={() => void loadPlugins()} disabled={loading}>
-            {loading ? 'Refreshing' : 'Refresh'}
+            {loading ? '正在刷新' : '刷新'}
           </button>
         </div>
       </header>
@@ -136,39 +136,39 @@ export function Plugins({ fetchRuntime, pushActivity }: PluginsProps) {
       {!unsupported ? (
         <section className="panel">
           <div className="panel-head">
-            <h2>Install</h2>
+            <h2>安装插件</h2>
           </div>
           <div className="panel-body runtime-form">
             <label className="field">
-              <span>Source</span>
+              <span>来源</span>
               <input
                 value={source}
                 onChange={(event) => setSource(event.target.value)}
-                placeholder="https://github.com/org/plugin.git or /path/on/this/computer"
+                placeholder="https://github.com/org/plugin.git 或这台电脑上的目录"
               />
             </label>
             <div className="runtime-form-row">
               <label className="field">
-                <span>Ref</span>
+                <span>引用</span>
                 <input value={ref} onChange={(event) => setRef(event.target.value)} placeholder="main" />
               </label>
               <label className="field">
-                <span>Subdir</span>
+                <span>子目录</span>
                 <input value={subdir} onChange={(event) => setSubdir(event.target.value)} />
               </label>
             </div>
             <label className="runtime-check">
               <input type="checkbox" checked={trust} onChange={(event) => setTrust(event.target.checked)} />
-              <span>Trust execution (MCP / hooks). Prompt-only plugins do not need this.</span>
+              <span>信任执行（MCP / 钩子）。只含提示词的插件不需要勾选。</span>
             </label>
             <button className="ghost" type="button" onClick={install} disabled={!source.trim() || Boolean(busy)}>
-              {busy === 'install' ? 'Installing' : 'Install'}
+              {busy === 'install' ? '正在安装' : '安装插件'}
             </button>
           </div>
         </section>
       ) : null}
 
-      {!loading && !unsupported && !plugins.length ? <div className="empty-line">No plugins installed</div> : null}
+      {!loading && !unsupported && !plugins.length ? <div className="empty-line">还没有安装插件</div> : null}
 
       <div className="runtime-list">
         {plugins.map((plugin) => {
@@ -177,15 +177,15 @@ export function Plugins({ fetchRuntime, pushActivity }: PluginsProps) {
             <article className="panel runtime-card" key={plugin.name}>
               <div className="panel-head">
                 <h2>{plugin.name}</h2>
-                <span className={`status-chip ${plugin.enabled ? 'ok' : 'idle'}`}>{plugin.enabled ? 'enabled' : 'disabled'}</span>
+                <span className={`status-chip ${plugin.enabled ? 'ok' : 'idle'}`}>{plugin.enabled ? '已启用' : '已停用'}</span>
               </div>
               <div className="panel-body">
-                <p>{plugin.description || plugin.source || 'No description'}</p>
+                <p>{plugin.description || plugin.source || '没有说明'}</p>
                 <p className="muted">
                   {[
                     plugin.version,
-                    plugin.trusted ? 'trusted' : 'untrusted',
-                    plugin.requires_trust ? 'needs trust' : '',
+                    plugin.trusted ? '已信任' : '未信任',
+                    plugin.requires_trust ? '需要信任' : '',
                     (plugin.skills || []).length ? `${plugin.skills!.length} skills` : '',
                     (plugin.commands || []).length ? `${plugin.commands!.length} commands` : '',
                     plugin.hook_count ? `${plugin.hook_count} hooks` : '',
@@ -196,28 +196,28 @@ export function Plugins({ fetchRuntime, pushActivity }: PluginsProps) {
                 {plugin.error ? <p className="error-text">{plugin.error}</p> : null}
                 <div className="panel-actions">
                   <button className="ghost" type="button" disabled={Boolean(busy)} onClick={() => toggle(plugin)}>
-                    {plugin.enabled ? 'Disable' : 'Enable'}
+                    {plugin.enabled ? '停用' : '启用'}
                   </button>
                   <button className="ghost" type="button" disabled={Boolean(busy)} onClick={() => update(plugin, false)}>
-                    Update
+                    更新
                   </button>
                   {plugin.requires_trust ? (
                     <button className="ghost" type="button" disabled={Boolean(busy)} onClick={() => update(plugin, true)}>
-                      Update + trust
+                      更新并信任
                     </button>
                   ) : null}
                   {removing ? (
                     <>
                       <button className="ghost" type="button" disabled={Boolean(busy)} onClick={() => remove(plugin.name)}>
-                        Confirm uninstall
+                        确认卸载
                       </button>
                       <button className="ghost" type="button" onClick={() => setConfirmRemove('')}>
-                        Cancel
+                        取消
                       </button>
                     </>
                   ) : (
                     <button className="ghost" type="button" disabled={Boolean(busy)} onClick={() => setConfirmRemove(plugin.name)}>
-                      Uninstall
+                      卸载
                     </button>
                   )}
                 </div>

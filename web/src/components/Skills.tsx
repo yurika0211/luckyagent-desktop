@@ -70,7 +70,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
       setSkillsDir(payload.skills_dir || '');
     } catch (err) {
       setError(String(err));
-      pushActivity('error', 'Skills unavailable', String(err));
+      pushActivity('error', '技能不可用', String(err));
     } finally {
       setLoading(false);
     }
@@ -101,7 +101,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
         body: JSON.stringify({ purge: false }),
       });
       if (!response.ok) throw new Error(await errorFrom(response, 'uninstall'));
-      pushActivity('socket', `${name} uninstalled`, 'A snapshot was kept for rollback.');
+      pushActivity('socket', `已卸载 ${name}`, '已保留快照，可以回滚。');
       await loadSkills();
     } catch (err) {
       pushActivity('error', `Uninstall ${name} failed`, String(err));
@@ -144,7 +144,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
       if (!response.ok) throw new Error(await errorFrom(response, 'reload'));
       await loadSkills();
     } catch (err) {
-      pushActivity('error', 'Reload failed', String(err));
+      pushActivity('error', '重新加载失败', String(err));
       setError(String(err));
     } finally {
       setBusy('');
@@ -192,7 +192,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
       pollInstall(record.install_id);
     } catch (err) {
       setInstallError(String(err));
-      pushActivity('error', 'Install failed to start', String(err));
+      pushActivity('error', '安装未能开始', String(err));
     } finally {
       setBusy('');
     }
@@ -230,14 +230,14 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
       if (!response.ok) throw new Error(await errorFrom(response, 'confirm'));
       pushActivity(
         'socket',
-        `${install.name || 'Skill'} installed`,
-        'Installed in the disabled state — enable it to make its tools callable.',
+        `已安装 ${install.name || '技能'}`,
+        '已安装但处于停用状态。启用后工具才可调用。',
       );
       setInstall(null);
       await loadSkills();
     } catch (err) {
       setInstallError(String(err));
-      pushActivity('error', 'Confirm failed', String(err));
+      pushActivity('error', '确认安装失败', String(err));
     } finally {
       setBusy('');
     }
@@ -290,19 +290,19 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
     <div className="skills">
       <header className="page-head">
         <div className="page-head-text">
-          <span className="eyebrow">Runtime</span>
-          <h2>Skills</h2>
+          <span className="eyebrow">运行时</span>
+          <h2>技能</h2>
           <p className="settings-desc">
-            {skillsDir ? <>Loaded from <code>{skillsDir}</code>. </> : null}
-            Installed skills land disabled — review their tools, then enable.
+            {skillsDir ? <>从 <code>{skillsDir}</code> 加载。 </> : null}
+            桌面可以安装技能。安装后默认停用，核对工具后再启用。手机只读，不在这里安装。
           </p>
         </div>
         <div className="panel-actions">
           <button className="ghost" type="button" onClick={() => void loadSkills()} disabled={loading}>
-            {loading ? 'Refreshing' : 'Refresh'}
+            {loading ? '正在刷新' : '刷新'}
           </button>
           <button className="ghost" type="button" onClick={() => void reloadAll()} disabled={busy === 'reload-all'}>
-            {busy === 'reload-all' ? 'Reloading' : 'Reload all'}
+            {busy === 'reload-all' ? '正在重新加载' : '全部重新加载'}
           </button>
         </div>
       </header>
@@ -312,18 +312,18 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
       {/* ------------------------------------------------------------ install */}
       <section className="panel skill-install">
         <div className="panel-head">
-          <h2>Install a skill</h2>
+          <h2>安装技能</h2>
           {install ? <span className={`status-chip ${install.status === 'ready' ? 'ok' : install.status === 'rejected' ? 'err' : 'idle'}`}>{install.status}</span> : null}
         </div>
 
         {!install ? (
           <div className="skill-install-sources">
             <label className="ghost import-button">
-              Upload archive (.zip / .tar.gz)
+              上传压缩包（.zip / .tar.gz）
               <input ref={fileInputRef} type="file" accept=".zip,.tar.gz,.tgz,.gz" onChange={onArchiveSelected} hidden />
             </label>
             <div className="field skill-path-field">
-              <span>Or a directory on the server</span>
+              <span>或服务端上的目录</span>
               <input
                 type="text"
                 value={localPath}
@@ -331,11 +331,11 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
                 onChange={(event) => setLocalPath(event.target.value)}
               />
               <small>
-                Disabled unless the path is under <code>skills.install.allowed_local_roots</code>.
+                路径须位于 <code>skills.install.allowed_local_roots</code> 之下，否则不可用。
               </small>
             </div>
             <button className="ghost" type="button" onClick={onInstallFromPath} disabled={!localPath.trim() || busy === 'install'}>
-              Install from path
+              从路径安装
             </button>
           </div>
         ) : (
@@ -343,10 +343,10 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
             {inProgress ? (
               <div className="empty-line" aria-busy="true">
                 {install.status === 'scanning'
-                  ? 'Scanning the package — no skill code has run yet.'
+                  ? '正在扫描压缩包，技能代码尚未运行。'
                   : install.status === 'probing'
-                    ? 'Inspecting the skill in a sandbox…'
-                    : 'Staging the upload…'}
+                    ? '正在沙箱中检查技能…'
+                    : '正在暂存上传…'}
               </div>
             ) : null}
 
@@ -357,23 +357,23 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
               <div className="skill-capability">
                 <div className="kv-list">
                   <div className="kv">
-                    <span>Name</span>
+                    <span>名称</span>
                     <strong>{install.capability.name}</strong>
                   </div>
                   {install.capability.description ? (
                     <div className="kv">
-                      <span>Description</span>
+                      <span>说明</span>
                       <strong>{install.capability.description}</strong>
                     </div>
                   ) : null}
                   {install.capability.scripts?.length ? (
                     <div className="kv">
-                      <span>Scripts</span>
+                      <span>脚本</span>
                       <strong>{install.capability.scripts.join(', ')}</strong>
                     </div>
                   ) : null}
                   <div className="kv">
-                    <span>Tools</span>
+                    <span>工具</span>
                     <strong>{install.capability.tools?.length ?? 0}</strong>
                   </div>
                 </div>
@@ -383,7 +383,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
                     {install.capability.tools.map((tool) => (
                       <li key={tool.name}>
                         <code>{tool.name}</code>
-                        {tool.origin === 'cli_probe' ? <span className="muted-tag">from --help</span> : null}
+                        {tool.origin === 'cli_probe' ? <span className="muted-tag">来自 --help</span> : null}
                         <span className="muted"> {tool.description}</span>
                       </li>
                     ))}
@@ -392,7 +392,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
 
                 {install.capability.probe_errors?.length ? (
                   <div className="empty-line">
-                    Sandbox probe incomplete: {install.capability.probe_errors.join('; ')}
+                    沙箱检查未完成：{install.capability.probe_errors.join('; ')}
                   </div>
                 ) : null}
               </div>
@@ -400,7 +400,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
 
             {blocking.length > 0 ? (
               <div className="skill-findings">
-                <h3 className="failure-text">Blocking ({blocking.length})</h3>
+                <h3 className="failure-text">阻断（{blocking.length}）</h3>
                 <ul>
                   {blocking.map((finding, index) => (
                     <li key={`${finding.rule}-${index}`} className="skill-finding err">
@@ -415,7 +415,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
 
             {warnings.length > 0 ? (
               <div className="skill-findings">
-                <h3>Warnings ({warnings.length})</h3>
+                <h3>警告（{warnings.length}）</h3>
                 <ul>
                   {warnings.map((finding, index) => (
                     <li key={`${finding.rule}-${index}`} className={`skill-finding ${severityClass(finding.severity)}`}>
@@ -431,24 +431,24 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
                     checked={acceptWarnings}
                     onChange={(event) => setAcceptWarnings(event.target.checked)}
                   />
-                  <span>I reviewed these warnings</span>
+                  <span>我已查看这些警告</span>
                 </label>
               </div>
             ) : null}
 
             <div className="panel-actions">
               <button className="primary" type="button" onClick={() => void confirmInstall()} disabled={!canConfirm || busy === 'confirm'}>
-                {busy === 'confirm' ? 'Installing…' : 'Confirm install'}
+                {busy === 'confirm' ? '正在安装…' : '确认安装'}
               </button>
               <button className="ghost" type="button" onClick={() => void abortInstall()}>
-                {inProgress ? 'Cancel' : 'Discard'}
+                {inProgress ? '取消' : '放弃'}
               </button>
             </div>
             {!install.can_confirm && !inProgress ? (
               <div className="empty-line error-text">
                 {blocking.length > 0
-                  ? 'This package cannot be installed: the findings above are not overridable.'
-                  : 'This install is not in a confirmable state.'}
+                  ? '这个包不能安装：上面的发现不可忽略。'
+                  : '这次安装还不能确认。'}
               </div>
             ) : null}
           </div>
@@ -458,12 +458,12 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
       {/* ----------------------------------------------------------- inventory */}
       <section className="panel">
         <div className="panel-head">
-          <h2>Installed</h2>
-          <span className="muted-tag">{skills.length} loaded</span>
+          <h2>已安装</h2>
+          <span className="muted-tag">{skills.length} 个已加载</span>
         </div>
 
         {!error && skills.length === 0 ? (
-          <div className="empty-line">No skills loaded. Install one above, or drop a directory into the skills folder.</div>
+          <div className="empty-line">还没有技能。可以在上面安装，或把目录放进技能文件夹。</div>
         ) : null}
 
         <div className="skill-list">
@@ -475,10 +475,10 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
                   <span className={`status-dot ${stateClass(skill.state)}`} />
                   <strong>{skill.name}</strong>
                   <span className={`status-chip ${stateClass(skill.state)}`}>{skill.state}</span>
-                  {skill.managed ? <span className="muted-tag">managed</span> : null}
+                  {skill.managed ? <span className="muted-tag">托管</span> : null}
                   <span className="muted-tag">{skill.tool_count ?? 0} tools</span>
                   {skill.unhealthy_tools?.length ? (
-                    <span className="status-chip err">{skill.unhealthy_tools.length} unhealthy</span>
+                    <span className="status-chip err">{skill.unhealthy_tools.length} 个异常</span>
                   ) : null}
                 </div>
 
@@ -486,28 +486,28 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
                 {skill.error ? <p className="empty-line error-text">{skill.error}</p> : null}
 
                 <details className="disclosure skill-details">
-                  <summary>Inspect tools and location</summary>
+                  <summary>查看工具和位置</summary>
                   <div className="disclosure-body">
                     <div className="kv-list">
                       <div className="kv">
-                        <span>Directory</span>
+                        <span>目录</span>
                         <strong><code>{skill.dir}</code></strong>
                       </div>
                       {skill.aliases?.length ? (
                         <div className="kv">
-                          <span>Aliases</span>
+                          <span>别名</span>
                           <strong>{skill.aliases.join(', ')}</strong>
                         </div>
                       ) : null}
                       {skill.digest ? (
                         <div className="kv">
-                          <span>Digest</span>
+                          <span>摘要</span>
                           <strong><code>{skill.digest.slice(0, 23)}…</code></strong>
                         </div>
                       ) : null}
                       {skill.installed_at ? (
                         <div className="kv">
-                          <span>Installed</span>
+                          <span>安装时间</span>
                           <strong>{new Date(skill.installed_at).toLocaleString()}</strong>
                         </div>
                       ) : null}
@@ -517,7 +517,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
                         <li key={tool.full_name}>
                           <code>{tool.full_name}</code>
                           <span className={`status-chip ${tool.enabled ? 'ok' : 'idle'}`}>
-                            {tool.registered ? (tool.enabled ? 'callable' : 'disabled') : 'unregistered'}
+                            {tool.registered ? (tool.enabled ? '可调用' : '已停用') : '未注册'}
                           </span>
                           <span className="muted"> {tool.description}</span>
                         </li>
@@ -529,20 +529,20 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
                 <div className="skill-item-actions">
                   {skill.state === 'enabled' ? (
                     <button className="mini-button" type="button" onClick={() => void act(skill.name, 'disable')} disabled={busy.startsWith(skill.name)}>
-                      Disable
+                      停用
                     </button>
                   ) : (
                     <button className="mini-button" type="button" onClick={() => void act(skill.name, 'enable')} disabled={busy.startsWith(skill.name)}>
-                      Enable
+                      启用
                     </button>
                   )}
                   <button className="mini-button" type="button" onClick={() => void act(skill.name, 'reload')} disabled={busy.startsWith(skill.name)}>
-                    Reload
+                    重新加载
                   </button>
                   {/* Rollback needs a snapshot, which only managed installs have. */}
                   {skill.managed && (skill.versions ?? 0) > 0 ? (
                     <button className="mini-button" type="button" onClick={() => void rollback(skill.name)} disabled={busy.startsWith(skill.name)}>
-                      Roll back
+                      回滚
                     </button>
                   ) : null}
                   {/* Two-step confirm: there is no dialog primitive in this UI. */}
@@ -553,7 +553,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
                     onBlur={() => removing && setConfirmRemove('')}
                     disabled={busy.startsWith(skill.name)}
                   >
-                    {removing ? 'Confirm uninstall?' : 'Uninstall'}
+                    {removing ? '确认卸载？' : '卸载'}
                   </button>
                 </div>
               </article>

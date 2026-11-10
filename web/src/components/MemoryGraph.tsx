@@ -224,7 +224,7 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
     } catch (loadError) {
       const message = String(loadError);
       setError(message);
-      pushActivity('error', 'Memory graph unavailable', message);
+      pushActivity('error', '记忆图谱不可用', message);
     } finally {
       setLoading(false);
     }
@@ -425,7 +425,7 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
     } catch (traceLoadError) {
       const message = String(traceLoadError);
       setTraceError(message);
-      pushActivity('error', 'Memory trace failed', message);
+      pushActivity('error', '记忆追踪失败', message);
     } finally {
       setTraceLoading(false);
     }
@@ -496,39 +496,38 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
     <div className="memory-graph">
       <header className="page-head">
         <div className="page-head-text">
-          <span className="eyebrow">Memory</span>
-          <h2>Knowledge graph</h2>
+          <span className="eyebrow">记忆</span>
+          <h2>记忆</h2>
           <p className="settings-desc">
-            Notes in the memory vault, linked by the Obsidian wikilinks the recall path walks. Node size and
-            shade both carry link count; a dashed outline is a link with no note behind it yet.
+            已连接电脑上的知识图谱和召回。笔记由召回路径走过的 Obsidian 双向链接连在一起。节点大小和深浅都表示链接数；虚线轮廓是还没有笔记的链接。
           </p>
         </div>
         <div className="panel-actions">
           <button className="ghost" type="button" onClick={() => void loadGraph()} disabled={loading}>
-            {loading ? 'Loading' : 'Refresh'}
+            {loading ? '正在加载' : '刷新'}
           </button>
         </div>
       </header>
 
-      <section className="graph-trace-toolbar" aria-label="Trace a memory search">
+      <section className="graph-trace-toolbar" aria-label="追踪一次记忆搜索">
         <div className="graph-trace-query">
-          <span>Trace a query</span>
+          <span>追踪查询</span>
           <input
             value={traceQuery}
             onChange={(event) => setTraceQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') void runTraceQuery();
             }}
-            placeholder="What would recall search for?"
+            placeholder="召回会搜什么？"
             spellCheck={false}
           />
-          <select value={traceDepth} onChange={(event) => setTraceDepth(Number(event.target.value))} title="Graph hops">
+          <select value={traceDepth} onChange={(event) => setTraceDepth(Number(event.target.value))} title="图谱跳数">
             <option value={1}>1 hop</option>
             <option value={2}>2 hops</option>
             <option value={3}>3 hops</option>
           </select>
           <button className="ghost" type="button" onClick={() => void runTraceQuery()} disabled={traceLoading || !traceQuery.trim()}>
-            {traceLoading ? 'Tracing…' : 'Trace'}
+            {traceLoading ? '正在追踪…' : '追踪'}
           </button>
           {activeTrace ? (
             <button className="mini-button" type="button" onClick={() => setActiveTrace(null)}>
@@ -544,7 +543,7 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
           {liveListOpen ? (
             <div className="graph-trace-live-list">
               {liveTraces.length === 0 ? (
-                <p className="muted">No recalls observed yet. Ask the agent something that touches memory.</p>
+                <p className="muted">还没有观察到召回。问代理一件会碰到记忆的事。</p>
               ) : (
                 liveTraces.map((trace, index) => (
                   <button
@@ -567,20 +566,20 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
       {traceError ? <div className="trajectory-empty error-text">{traceError}</div> : null}
 
       {activeTrace ? (
-        <section className="graph-trace-playback" aria-label="Trace playback controls">
+        <section className="graph-trace-playback" aria-label="追踪回放">
           <div className="graph-trace-playback-controls">
             <button className="mini-button" type="button" onClick={() => setPlayhead(0)} disabled={playhead === 0}>
-              ⟲ Reset
+              ⟲ 重置
             </button>
             <button className="mini-button" type="button" onClick={() => setPlayhead((p) => Math.max(0, p - 1))} disabled={playhead === 0}>
-              ◀ Step
+              ◀ 上一步
             </button>
             <button
               className="mini-button"
               type="button"
               onClick={() => setPlaying((p) => (playhead >= maxPlayhead ? (setPlayhead(0), true) : !p))}
             >
-              {playing ? '⏸ Pause' : '▶ Play'}
+              {playing ? '⏸ 暂停' : '▶ 播放'}
             </button>
             <button
               className="mini-button"
@@ -588,61 +587,61 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
               onClick={() => setPlayhead((p) => Math.min(maxPlayhead, p + 1))}
               disabled={playhead >= maxPlayhead}
             >
-              Step ▶
+              下一步 ▶
             </button>
             <button className="mini-button" type="button" onClick={() => { setPlayhead(maxPlayhead); setPlaying(false); }} disabled={playhead >= maxPlayhead}>
-              Reveal all
+              全部展开
             </button>
-            <select value={speed} onChange={(event) => setSpeed(event.target.value as PlaybackSpeed)} title="Playback speed">
-              <option value="slow">Slow</option>
-              <option value="normal">Normal</option>
-              <option value="fast">Fast</option>
+            <select value={speed} onChange={(event) => setSpeed(event.target.value as PlaybackSpeed)} title="回放速度">
+              <option value="slow">慢</option>
+              <option value="normal">正常</option>
+              <option value="fast">快</option>
             </select>
           </div>
           <div className="graph-trace-playback-status">
-            {playhead === 0 ? 'Seeds' : `Depth ${playhead}`} of {maxPlayhead || 0}
+            {playhead === 0 ? '种子' : `深度 ${playhead}`} / {maxPlayhead || 0}
             {' · '}
-            {revealedNodeIds.size} notes touched
+            碰到 {revealedNodeIds.size} 条笔记
           </div>
         </section>
       ) : null}
 
       {topology ? (
-        <section className="graph-stats" aria-label="Graph summary">
+        <section className="graph-stats" aria-label="图谱摘要">
           <div>
-            <span>Notes shown</span>
+            <span>显示的笔记</span>
             <strong>{nodes.length}</strong>
           </div>
           <div>
-            <span>Links</span>
+            <span>链接</span>
             <strong>{edges.length}</strong>
           </div>
           <div>
-            <span>Isolated</span>
+            <span>孤立</span>
             <strong>{topology.isolated_count}</strong>
           </div>
           <div>
-            <span>Unresolved</span>
+            <span>未解析</span>
             <strong>{topology.unresolved}</strong>
           </div>
           <div>
-            <span>Vault total</span>
+            <span>库内总数</span>
             <strong>{topology.total_notes}</strong>
           </div>
         </section>
       ) : null}
 
-      <section className="graph-toolbar" aria-label="Graph controls">
+      <section className="graph-toolbar" aria-label="图谱控制">
         <label className="graph-search">
-          <span>Search</span>
+          <span>搜索</span>
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Title, category, or tag"
+            placeholder="标题、分类或标签"
             spellCheck={false}
           />
         </label>
-        <label className="auto-scroll-toggle" title="Notes with no links at all">
+        <label className="auto-scroll-toggle" title="完全没有链接的笔记">
           <input
             type="checkbox"
             checked={includeIsolated}
@@ -651,20 +650,20 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
               void loadGraph(event.target.checked);
             }}
           />
-          <span>Show isolated notes</span>
+          <span>显示孤立笔记</span>
         </label>
         <div className="graph-zoom">
           <button className="mini-button" type="button" onClick={() => setView((v) => ({ ...v, k: Math.min(4, v.k * 1.2) }))}>+</button>
           <button className="mini-button" type="button" onClick={() => setView((v) => ({ ...v, k: Math.max(0.35, v.k / 1.2) }))}>−</button>
-          <button className="mini-button" type="button" onClick={() => setView({ x: 0, y: 0, k: 1 })}>Reset</button>
+          <button className="mini-button" type="button" onClick={() => setView({ x: 0, y: 0, k: 1 })}>重置</button>
         </div>
       </section>
 
       {error ? <div className="trajectory-empty error-text">{error}</div> : null}
       {!error && !loading && nodes.length === 0 ? (
         <div className="trajectory-empty">
-          <strong>No linked notes yet</strong>
-          <span>The graph is built from `[[wikilinks]]` between memory notes. It fills in as memories cross-reference each other.</span>
+          <strong>还没有关联笔记</strong>
+          <span>图谱由记忆笔记之间的 `[[wikilinks]]` 组成。笔记互相引用之后，这里会逐渐填上。</span>
         </div>
       ) : null}
 
@@ -761,11 +760,11 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
                   <span><i className="swatch dashed" /> unresolved</span>
                 </>
               )}
-              {settling ? <span className="graph-settling">settling…</span> : null}
+              {settling ? <span className="graph-settling">正在稳定…</span> : null}
             </div>
 
             {orphanTraceNodes.length > 0 ? (
-              <div className="graph-trace-orphans" aria-label="Notes touched by the trace but outside this graph view">
+              <div className="graph-trace-orphans" aria-label="追踪碰到、但不在当前图谱视图里的笔记">
                 <h4>Off-graph notes ({orphanTraceNodes.length})</h4>
                 {orphanTraceNodes.map((node) => (
                   <button
@@ -787,16 +786,16 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
               <>
                 <div className="graph-detail-head">
                   <h3>{selectedNode.title}</h3>
-                  <button className="icon-button tiny" type="button" title="Clear selection" onClick={() => setSelected(null)}>
+                  <button className="icon-button tiny" type="button" title="清除选择" onClick={() => setSelected(null)}>
                     ×
                   </button>
                 </div>
                 <div className="kv-list">
-                  <div className="kv"><span>Links</span><strong>{selectedNode.degree}</strong></div>
-                  {selectedNode.category ? <div className="kv"><span>Category</span><strong>{selectedNode.category}</strong></div> : null}
-                  {selectedNode.tier ? <div className="kv"><span>Tier</span><strong>{selectedNode.tier}</strong></div> : null}
-                  <div className="kv"><span>Importance</span><strong>{selectedNode.importance.toFixed(2)}</strong></div>
-                  {selectedNode.resolved ? null : <div className="kv"><span>Status</span><strong>No note yet</strong></div>}
+                  <div className="kv"><span>链接</span><strong>{selectedNode.degree}</strong></div>
+                  {selectedNode.category ? <div className="kv"><span>分类</span><strong>{selectedNode.category}</strong></div> : null}
+                  {selectedNode.tier ? <div className="kv"><span>层级</span><strong>{selectedNode.tier}</strong></div> : null}
+                  <div className="kv"><span>重要度</span><strong>{selectedNode.importance.toFixed(2)}</strong></div>
+                  {selectedNode.resolved ? null : <div className="kv"><span>状态</span><strong>还没有笔记</strong></div>}
                 </div>
                 {selectedNode.path ? <p className="graph-path">{selectedNode.path}</p> : null}
                 {selectedNode.tags?.length ? (
@@ -806,16 +805,16 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
                 ) : null}
                 {selectedTraceInfo ? (
                   <div className="graph-trace-scores">
-                    <h4>This trace</h4>
+                    <h4>这次追踪</h4>
                     <div className="kv-list">
-                      {selectedTraceInfo.score !== undefined ? <div className="kv"><span>Score</span><strong>{selectedTraceInfo.score.toFixed(3)}</strong></div> : null}
-                      {selectedTraceInfo.direct_score !== undefined ? <div className="kv"><span>Direct</span><strong>{selectedTraceInfo.direct_score.toFixed(3)}</strong></div> : null}
-                      {selectedTraceInfo.graph_score !== undefined ? <div className="kv"><span>Graph boost</span><strong>{selectedTraceInfo.graph_score.toFixed(3)}</strong></div> : null}
+                      {selectedTraceInfo.score !== undefined ? <div className="kv"><span>分数</span><strong>{selectedTraceInfo.score.toFixed(3)}</strong></div> : null}
+                      {selectedTraceInfo.direct_score !== undefined ? <div className="kv"><span>直接</span><strong>{selectedTraceInfo.direct_score.toFixed(3)}</strong></div> : null}
+                      {selectedTraceInfo.graph_score !== undefined ? <div className="kv"><span>图谱加成</span><strong>{selectedTraceInfo.graph_score.toFixed(3)}</strong></div> : null}
                     </div>
                   </div>
                 ) : null}
                 <div className="graph-neighbours">
-                  <h4>Connected to {selectedNeighbours.length}</h4>
+                  <h4>连接到 {selectedNeighbours.length}</h4>
                   {(neighboursShowAllFor === selected ? selectedNeighbours : selectedNeighbours.slice(0, 40)).map((id) => {
                     const neighbour = nodes.find((node) => node.id === id);
                     if (!neighbour) return null;
@@ -832,7 +831,7 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
                       className="graph-neighbour-more"
                       onClick={() => setNeighboursShowAllFor(selected)}
                     >
-                      Show all {selectedNeighbours.length}
+                      显示全部 {selectedNeighbours.length}
                     </button>
                   ) : null}
                 </div>
@@ -841,24 +840,24 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
               <>
                 <div className="graph-detail-head">
                   <h3>{selectedTraceInfo.ref || selected}</h3>
-                  <button className="icon-button tiny" type="button" title="Clear selection" onClick={() => setSelected(null)}>
+                  <button className="icon-button tiny" type="button" title="清除选择" onClick={() => setSelected(null)}>
                     ×
                   </button>
                 </div>
-                <p className="muted">Not in the current graph view (outside the node limit or a different vault region).</p>
+                <p className="muted">不在当前图谱视图里（超出节点上限，或在库的另一区域）。</p>
                 <div className="kv-list">
-                  {selectedTraceInfo.category ? <div className="kv"><span>Category</span><strong>{selectedTraceInfo.category}</strong></div> : null}
-                  {selectedTraceInfo.tier ? <div className="kv"><span>Tier</span><strong>{selectedTraceInfo.tier}</strong></div> : null}
-                  {selectedTraceInfo.score !== undefined ? <div className="kv"><span>Score</span><strong>{selectedTraceInfo.score.toFixed(3)}</strong></div> : null}
-                  {selectedTraceInfo.direct_score !== undefined ? <div className="kv"><span>Direct</span><strong>{selectedTraceInfo.direct_score.toFixed(3)}</strong></div> : null}
-                  {selectedTraceInfo.graph_score !== undefined ? <div className="kv"><span>Graph boost</span><strong>{selectedTraceInfo.graph_score.toFixed(3)}</strong></div> : null}
+                  {selectedTraceInfo.category ? <div className="kv"><span>分类</span><strong>{selectedTraceInfo.category}</strong></div> : null}
+                  {selectedTraceInfo.tier ? <div className="kv"><span>层级</span><strong>{selectedTraceInfo.tier}</strong></div> : null}
+                  {selectedTraceInfo.score !== undefined ? <div className="kv"><span>分数</span><strong>{selectedTraceInfo.score.toFixed(3)}</strong></div> : null}
+                  {selectedTraceInfo.direct_score !== undefined ? <div className="kv"><span>直接</span><strong>{selectedTraceInfo.direct_score.toFixed(3)}</strong></div> : null}
+                  {selectedTraceInfo.graph_score !== undefined ? <div className="kv"><span>图谱加成</span><strong>{selectedTraceInfo.graph_score.toFixed(3)}</strong></div> : null}
                 </div>
                 {selectedTraceInfo.content_preview ? <p className="graph-path">{selectedTraceInfo.content_preview}</p> : null}
               </>
             ) : (
               <div className="graph-detail-empty">
-                <p>Select a node to inspect the note behind it.</p>
-                <p className="muted">Drag to pan, scroll to zoom, hover to isolate a neighbourhood.</p>
+                <p>选择一个节点，查看背后的笔记。</p>
+                <p className="muted">拖动平移，滚动缩放，悬停可只看附近。</p>
               </div>
             )}
           </aside>
@@ -866,14 +865,14 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
       ) : null}
 
       {activeTrace ? (
-        <section className="graph-trace-timeline" aria-label="Trace narration">
+        <section className="graph-trace-timeline" aria-label="追踪叙述">
           <button
             type="button"
             className={`graph-trace-timeline-row ${playhead === 0 ? 'current' : ''}`}
             onClick={() => { setPlayhead(0); setPlaying(false); }}
           >
-            <strong>Seeds</strong>
-            <span>{(activeTrace.seeds ?? []).map((s) => s.ref || s.id).join(', ') || '(none matched directly)'}</span>
+            <strong>种子</strong>
+            <span>{(activeTrace.seeds ?? []).map((s) => s.ref || s.id).join(', ') || '（没有直接命中）'}</span>
           </button>
           {traceLayers.map((layer, index) => {
             const depth = index + 1;
