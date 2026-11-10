@@ -117,7 +117,7 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
       setGateways(payload.gateways || []);
     } catch (err) {
       setError(String(err));
-      pushActivity('error', 'Gateways unavailable', String(err));
+      pushActivity('error', '渠道不可用', String(err));
     } finally {
       setLoading(false);
     }
@@ -126,7 +126,7 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
   async function startTelegram() {
     const value = token.trim();
     if (!value) {
-      pushActivity('error', 'Token required', 'Enter a Telegram bot token before starting.');
+      pushActivity('error', '需要令牌', '启动前请填写 Telegram 机器人令牌。');
       return;
     }
     setStarting(true);
@@ -144,12 +144,12 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
       if (!response.ok) {
         throw new Error(String(body.message || body.error || `start ${response.status}`));
       }
-      pushActivity('socket', 'Telegram started', String(body.message || 'telegram gateway started'));
-      pushFeed('telegram started');
+      pushActivity('socket', '已启动 Telegram', String(body.message || 'telegram 渠道已启动'));
+      pushFeed('已启动 telegram');
       setToken('');
       await loadGateways();
     } catch (err) {
-      pushActivity('error', 'Telegram start failed', String(err));
+      pushActivity('error', '启动 Telegram 失败', String(err));
     } finally {
       setStarting(false);
     }
@@ -160,11 +160,11 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
       const response = await fetchRuntime(`/v1/gateways/${encodeURIComponent(name)}/stop`, { method: 'POST' });
       const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       if (!response.ok) throw new Error(String(body.message || body.error || `stop ${response.status}`));
-      pushActivity('socket', `${name} stopped`, String(body.message || ''));
-      pushFeed(`${name} stopped`);
+      pushActivity('socket', `已停止 ${name}`, String(body.message || ''));
+      pushFeed(`已停止 ${name}`);
       await loadGateways();
     } catch (err) {
-      pushActivity('error', `Stop ${name} failed`, String(err));
+      pushActivity('error', `停止 ${name} 失败`, String(err));
     }
   }
 
@@ -174,7 +174,7 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
       setCopied(key);
       window.setTimeout(() => setCopied((current) => (current === key ? '' : current)), 1500);
     } catch {
-      pushActivity('error', 'Copy failed', 'Clipboard access was blocked.');
+      pushActivity('error', '复制失败', '无法访问剪贴板。');
     }
   }
 
@@ -187,22 +187,22 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
     <div className="gateways">
       <header className="gateways-head">
         <div>
-          <div className="eyebrow">Messaging</div>
-          <h2>Gateways</h2>
+          <div className="eyebrow">消息</div>
+          <h2>渠道</h2>
         </div>
         <button className="ghost" type="button" onClick={() => void loadGateways()} disabled={loading}>
-          {loading ? 'Refreshing' : 'Refresh'}
+          {loading ? '正在刷新' : '刷新'}
         </button>
       </header>
 
       <section className="panel gw-section">
         <div className="panel-head">
-          <h2>Live status</h2>
-          <span className="muted-tag">{gateways.length} registered</span>
+          <h2>当前状态</h2>
+          <span className="muted-tag">{gateways.length} 个已登记</span>
         </div>
         {error ? <div className="empty-line error-text">{error}</div> : null}
         {!error && gateways.length === 0 ? (
-          <div className="empty-line">No gateways registered. Start one below or via config.json.</div>
+          <div className="empty-line">还没有渠道。可以在下面启动，或写入 config.json。</div>
         ) : null}
         <div className="gw-list">
           {gateways.map((gw) => (
@@ -210,7 +210,7 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
               <div className="gw-item-main">
                 <span className={`status-dot ${gw.running ? 'ok' : 'idle'}`} />
                 <strong>{gw.name}</strong>
-                <span className={`gw-state ${gw.running ? 'on' : 'off'}`}>{gw.running ? 'running' : 'stopped'}</span>
+                <span className={`gw-state ${gw.running ? 'on' : 'off'}`}>{gw.running ? '运行中' : '已停止'}</span>
               </div>
               <div className="gw-item-stats">
                 <span>↑ {gw.stats?.MessagesSent ?? 0}</span>
@@ -218,7 +218,7 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
                 <span>⚠ {gw.stats?.Errors ?? 0}</span>
               </div>
               <button className="mini-button" type="button" onClick={() => void stopGateway(gw.name)} disabled={!gw.running}>
-                Stop
+                停止
               </button>
             </article>
           ))}
@@ -227,41 +227,41 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
 
       <section className="panel gw-section">
         <div className="panel-head">
-          <h2>Start Telegram</h2>
-          <span className="muted-tag">live</span>
+          <h2>启动 Telegram</h2>
+          <span className="muted-tag">实时</span>
         </div>
         <div className="gw-form">
           <label>
-            <span>Bot token</span>
+            <span>机器人令牌</span>
             <input value={token} onChange={(event) => setToken(event.target.value)} placeholder="123456:ABC-..." spellCheck={false} />
           </label>
           <label>
-            <span>Allowed chats</span>
+            <span>允许的会话</span>
             <input
               value={allowedChats}
               onChange={(event) => setAllowedChats(event.target.value)}
-              placeholder="comma or newline separated (optional)"
+              placeholder="逗号或换行分隔（可选）"
               spellCheck={false}
             />
           </label>
           <label>
-            <span>Admin IDs</span>
+            <span>管理员 ID</span>
             <input
               value={adminIds}
               onChange={(event) => setAdminIds(event.target.value)}
-              placeholder="comma or newline separated (optional)"
+              placeholder="逗号或换行分隔（可选）"
               spellCheck={false}
             />
           </label>
           <button className="primary" type="button" onClick={() => void startTelegram()} disabled={starting || !token.trim()}>
-            {starting ? 'Starting' : 'Start gateway'}
+            {starting ? '正在启动' : '启动渠道'}
           </button>
         </div>
       </section>
 
       <section className="panel gw-section">
         <div className="panel-head">
-          <h2>Config method</h2>
+          <h2>配置方式</h2>
           <span className="muted-tag">config.json · msg_gateway</span>
         </div>
         <p className="gw-hint">
@@ -274,7 +274,7 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
               <div className="gw-config-head">
                 <strong>{block.label}</strong>
                 <button className="mini-button" type="button" onClick={() => void copySnippet(block.key, block.snippet)}>
-                  {copied === block.key ? 'Copied' : 'Copy'}
+                  {copied === block.key ? '已复制' : '复制'}
                 </button>
               </div>
               <p className="gw-config-note">{block.note}</p>
