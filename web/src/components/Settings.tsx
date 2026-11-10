@@ -139,7 +139,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
       setConfig(parsed);
       setError('');
     } catch (parseError) {
-      setError(`Advanced JSON: ${String(parseError)}`);
+      setError(`高级 JSON：${String(parseError)}`);
     }
   }
 
@@ -166,7 +166,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
         setAdvancedText(prettyConfig(parsed));
         setError('');
       } catch (importError) {
-        setError(`Import failed: ${String(importError)}`);
+        setError(`导入失败：${String(importError)}`);
       }
     };
     reader.readAsText(file);

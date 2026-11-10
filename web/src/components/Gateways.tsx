@@ -145,7 +145,7 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
         throw new Error(String(body.message || body.error || `start ${response.status}`));
       }
       pushActivity('socket', '已启动 Telegram', String(body.message || 'telegram 渠道已启动'));
-      pushFeed('telegram started');
+      pushFeed('已启动 telegram');
       setToken('');
       await loadGateways();
     } catch (err) {
@@ -160,11 +160,11 @@ export function Gateways({ fetchRuntime, pushActivity, pushFeed }: GatewaysProps
       const response = await fetchRuntime(`/v1/gateways/${encodeURIComponent(name)}/stop`, { method: 'POST' });
       const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       if (!response.ok) throw new Error(String(body.message || body.error || `stop ${response.status}`));
-      pushActivity('socket', `${name} stopped`, String(body.message || ''));
-      pushFeed(`${name} stopped`);
+      pushActivity('socket', `已停止 ${name}`, String(body.message || ''));
+      pushFeed(`已停止 ${name}`);
       await loadGateways();
     } catch (err) {
-      pushActivity('error', `Stop ${name} failed`, String(err));
+      pushActivity('error', `停止 ${name} 失败`, String(err));
     }
   }
 

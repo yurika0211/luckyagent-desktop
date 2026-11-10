@@ -31,6 +31,24 @@ async function errorFrom(response: Response, fallback: string): Promise<string> 
   return String(body.details || body.error || body.message || `${fallback} ${response.status}`);
 }
 
+function skillStateLabel(state: string): string {
+  switch (state) {
+    case 'enabled': return '已启用';
+    case 'disabled': return '已停用';
+    case 'unhealthy': return '异常';
+    default: return state ? '未知' : '未知';
+  }
+}
+
+function skillActionLabel(action: string): string {
+  switch (action) {
+    case 'enable': return '启用';
+    case 'disable': return '停用';
+    case 'reload': return '重新加载';
+    default: return action;
+  }
+}
+
 function stateClass(state: string): string {
   if (state === 'enabled') return 'ok';
   if (state === 'error') return 'err';
@@ -84,7 +102,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
       if (!response.ok) throw new Error(await errorFrom(response, action));
       await loadSkills();
     } catch (err) {
-      pushActivity('error', `${action} ${name} failed`, String(err));
+      pushActivity('error', `${skillActionLabel(action)} ${name} 失败`, String(err));
       setError(String(err));
     } finally {
       setBusy('');
@@ -104,7 +122,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
       pushActivity('socket', `已卸载 ${name}`, '已保留快照，可以回滚。');
       await loadSkills();
     } catch (err) {
-      pushActivity('error', `Uninstall ${name} failed`, String(err));
+      pushActivity('error', `卸载 ${name} 失败`, String(err));
       setError(String(err));
     } finally {
       setBusy('');
@@ -119,7 +137,7 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
       if (!listed.ok) throw new Error(await errorFrom(listed, 'versions'));
       const payload = (await listed.json()) as { versions?: string[] };
       const latest = (payload.versions || [])[0];
-      if (!latest) throw new Error('no snapshots available');
+      if (!latest) throw new Error('没有可回滚的快照');
 
       const response = await fetchRuntime(`/v1/skills/${encodeURIComponent(name)}/rollback`, {
         method: 'POST',
@@ -127,10 +145,10 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
         body: JSON.stringify({ version_id: latest }),
       });
       if (!response.ok) throw new Error(await errorFrom(response, 'rollback'));
-      pushActivity('socket', `${name} rolled back`, `Restored snapshot ${latest}.`);
+      pushActivity('socket', `已回滚 ${name}`, `已恢复快照 ${latest}。`);
       await loadSkills();
     } catch (err) {
-      pushActivity('error', `Rollback ${name} failed`, String(err));
+      pushActivity('error', `回滚 ${name} 失败`, String(err));
       setError(String(err));
     } finally {
       setBusy('');
@@ -474,9 +492,9 @@ export function Skills({ fetchRuntime, pushActivity }: SkillsProps) {
                 <div className="skill-item-main">
                   <span className={`status-dot ${stateClass(skill.state)}`} />
                   <strong>{skill.name}</strong>
-                  <span className={`status-chip ${stateClass(skill.state)}`}>{skill.state}</span>
+                  <span className={`status-chip ${stateClass(skill.state)}`}>{skillStateLabel(skill.state)}</span>
                   {skill.managed ? <span className="muted-tag">托管</span> : null}
-                  <span className="muted-tag">{skill.tool_count ?? 0} tools</span>
+                  <span className="muted-tag">{skill.tool_count ?? 0} 个工具</span>
                   {skill.unhealthy_tools?.length ? (
                     <span className="status-chip err">{skill.unhealthy_tools.length} 个异常</span>
                   ) : null}

@@ -2,6 +2,16 @@ import { useEffect, useState } from 'react';
 import type { InstalledPlugin, PluginChangeResponse, PluginListResponse } from '../types';
 import { errorFrom, type FetchRuntime, type PushActivity } from '../api';
 
+function pluginActionLabel(action: string): string {
+  const key = action.toLowerCase();
+  if (key.startsWith('remove')) return '卸载';
+  if (key.startsWith('install')) return '安装';
+  if (key.includes('enable')) return '启用';
+  if (key.includes('disable')) return '停用';
+  if (key.startsWith('update')) return '更新';
+  return action;
+}
+
 type PluginsProps = {
   fetchRuntime: FetchRuntime;
   pushActivity: PushActivity;
@@ -28,7 +38,7 @@ export function Plugins({ fetchRuntime, pushActivity }: PluginsProps) {
     try {
       const response = await fetchRuntime('/v1/plugins');
       if (response.status === 404) {
-        setUnsupported('This runtime does not expose plugin management. Upgrade LuckyAgent, then refresh.');
+        setUnsupported('这个运行时没有插件管理。请升级 LuckyAgent 后再刷新。');
         setPlugins([]);
         return;
       }
@@ -50,19 +60,19 @@ export function Plugins({ fetchRuntime, pushActivity }: PluginsProps) {
     try {
       const response = await fetchRuntime(path, init);
       if (response.status === 404) {
-        setUnsupported('This runtime does not expose plugin management. Upgrade LuckyAgent, then refresh.');
+        setUnsupported('这个运行时没有插件管理。请升级 LuckyAgent 后再刷新。');
         return false;
       }
       if (!response.ok) throw new Error(await errorFrom(response, label));
       const payload = (await response.json()) as PluginChangeResponse;
-      setNotice(payload.message || `${payload.action || label} saved. Restart the runtime to apply.`);
+      setNotice(payload.message || `${pluginActionLabel(payload.action || label)} 已保存。重启运行时后生效。`);
       if (payload.runtime_restart_required) setRestartHint(true);
-      pushActivity('socket', `Plugin ${payload.action || label}`, payload.name || '');
+      pushActivity('socket', `插件 ${pluginActionLabel(payload.action || label)}`, payload.name || '');
       await loadPlugins();
       return true;
     } catch (err) {
       setError(String(err));
-      pushActivity('error', `Plugin ${label} failed`, String(err));
+      pushActivity('error', `插件 ${pluginActionLabel(label)} 失败`, String(err));
       return false;
     } finally {
       setBusy('');
@@ -186,9 +196,9 @@ export function Plugins({ fetchRuntime, pushActivity }: PluginsProps) {
                     plugin.version,
                     plugin.trusted ? '已信任' : '未信任',
                     plugin.requires_trust ? '需要信任' : '',
-                    (plugin.skills || []).length ? `${plugin.skills!.length} skills` : '',
-                    (plugin.commands || []).length ? `${plugin.commands!.length} commands` : '',
-                    plugin.hook_count ? `${plugin.hook_count} hooks` : '',
+                    (plugin.skills || []).length ? `${plugin.skills!.length} 个技能` : '',
+                    (plugin.commands || []).length ? `${plugin.commands!.length} 个命令` : '',
+                    plugin.hook_count ? `${plugin.hook_count} 个钩子` : '',
                   ]
                     .filter(Boolean)
                     .join(' · ')}

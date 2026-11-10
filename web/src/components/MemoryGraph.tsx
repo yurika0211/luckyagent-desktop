@@ -134,16 +134,16 @@ function radiusFor(degree: number): number {
 function relativeTime(ms?: number): string {
   if (!ms) return '';
   const diff = Date.now() - ms;
-  if (diff < 5000) return 'just now';
-  if (diff < 60000) return `${Math.round(diff / 1000)}s ago`;
-  if (diff < 3600000) return `${Math.round(diff / 60000)}m ago`;
-  return `${Math.round(diff / 3600000)}h ago`;
+  if (diff < 5000) return '刚刚';
+  if (diff < 60000) return `${Math.round(diff / 1000)} 秒前`;
+  if (diff < 3600000) return `${Math.round(diff / 60000)} 分钟前`;
+  return `${Math.round(diff / 3600000)} 小时前`;
 }
 
 function hopLabel(hop: SearchTraceHop): string {
   const from = hop.from_ref || hop.from_id;
   const to = hop.to_ref || hop.to_id;
-  const via = hop.via ? ` via [[${hop.via}]]` : '';
+  const via = hop.via ? ` 经由 [[${hop.via}]]` : '';
   const kind = hop.kind ? ` (${hop.kind})` : '';
   const boost = hop.boost ? ` +${hop.boost.toFixed(2)}` : '';
   return `${from} →${via}${kind} ${to}${boost}`;
@@ -522,22 +522,22 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
             spellCheck={false}
           />
           <select value={traceDepth} onChange={(event) => setTraceDepth(Number(event.target.value))} title="图谱跳数">
-            <option value={1}>1 hop</option>
-            <option value={2}>2 hops</option>
-            <option value={3}>3 hops</option>
+            <option value={1}>1 跳</option>
+            <option value={2}>2 跳</option>
+            <option value={3}>3 跳</option>
           </select>
           <button className="ghost" type="button" onClick={() => void runTraceQuery()} disabled={traceLoading || !traceQuery.trim()}>
             {traceLoading ? '正在追踪…' : '追踪'}
           </button>
           {activeTrace ? (
             <button className="mini-button" type="button" onClick={() => setActiveTrace(null)}>
-              Clear trace
+              清除追踪
             </button>
           ) : null}
         </div>
         <div className="graph-trace-live">
           <button className="mini-button" type="button" onClick={toggleLiveList}>
-            Live traces {liveTraces.length ? `(${liveTraces.length})` : ''}
+            实时追踪 {liveTraces.length ? `(${liveTraces.length})` : ''}
             {unseenLiveCount > 0 ? <span className="graph-trace-badge">{unseenLiveCount}</span> : null}
           </button>
           {liveListOpen ? (
@@ -552,9 +552,9 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
                     className="graph-trace-live-item"
                     onClick={() => pickLiveTrace(trace)}
                   >
-                    <span className="graph-trace-live-query">{trace.query || '(empty query)'}</span>
+                    <span className="graph-trace-live-query">{trace.query || '（空查询）'}</span>
                     <small>
-                      {trace.results?.length ?? 0} hits · depth {trace.graph_depth} · {relativeTime(trace._receivedAt)}
+                      {trace.results?.length ?? 0} 条命中 · 深度 {trace.graph_depth} · {relativeTime(trace._receivedAt)}
                     </small>
                   </button>
                 ))
@@ -746,18 +746,18 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
             <div className="graph-legend">
               {activeTrace ? (
                 <>
-                  <span><i className="swatch trace-swatch-seed" /> seed</span>
-                  <span><i className="swatch trace-swatch-1" /> hop 1</span>
-                  <span><i className="swatch trace-swatch-2" /> hop 2</span>
-                  <span><i className="swatch trace-swatch-3" /> hop 3+</span>
+                  <span><i className="swatch trace-swatch-seed" /> 种子</span>
+                  <span><i className="swatch trace-swatch-1" /> 第 1 跳</span>
+                  <span><i className="swatch trace-swatch-2" /> 第 2 跳</span>
+                  <span><i className="swatch trace-swatch-3" /> 第 3 跳及以上</span>
                 </>
               ) : (
                 <>
-                  <span><i className="swatch s1" /> 1–2 links</span>
+                  <span><i className="swatch s1" /> 1–2 个链接</span>
                   <span><i className="swatch s2" /> 3–5</span>
                   <span><i className="swatch s3" /> 6–11</span>
                   <span><i className="swatch s4" /> 12+</span>
-                  <span><i className="swatch dashed" /> unresolved</span>
+                  <span><i className="swatch dashed" /> 未解析</span>
                 </>
               )}
               {settling ? <span className="graph-settling">正在稳定…</span> : null}
@@ -765,7 +765,7 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
 
             {orphanTraceNodes.length > 0 ? (
               <div className="graph-trace-orphans" aria-label="追踪碰到、但不在当前图谱视图里的笔记">
-                <h4>Off-graph notes ({orphanTraceNodes.length})</h4>
+                <h4>图外笔记（{orphanTraceNodes.length}）</h4>
                 {orphanTraceNodes.map((node) => (
                   <button
                     key={node.id}
@@ -774,7 +774,7 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
                     onClick={() => setSelected(node.id)}
                   >
                     <span>{node.ref || node.id}</span>
-                    <small>{node.depth === 0 ? 'seed' : `hop ${node.depth}`}</small>
+                    <small>{node.depth === 0 ? '种子' : `第 ${node.depth} 跳`}</small>
                   </button>
                 ))}
               </div>
@@ -883,8 +883,8 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
                 className={`graph-trace-timeline-row trace-depth-${Math.min(3, depth)} ${playhead === depth ? 'current' : ''}`}
                 onClick={() => { setPlayhead(depth); setPlaying(false); }}
               >
-                <strong>Depth {depth}</strong>
-                <span>{layer.length ? layer.map((hop) => hopLabel(hop)).join(' · ') : '(no new notes at this depth)'}</span>
+                <strong>深度 {depth}</strong>
+                <span>{layer.length ? layer.map((hop) => hopLabel(hop)).join(' · ') : '（这一层没有新笔记）'}</span>
               </button>
             );
           })}

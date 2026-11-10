@@ -11,7 +11,7 @@ type TrajectoryProps = {
 };
 
 function formatDuration(duration?: number): string {
-  if (!duration) return 'duration unavailable';
+  if (!duration) return '没有耗时';
   if (duration < 1000) return `${duration} ms`;
   return `${(duration / 1000).toFixed(duration >= 10000 ? 0 : 1)} s`;
 }
@@ -201,14 +201,14 @@ export function Trajectory({ session, fetchRuntime, pushActivity, onOpenChat }: 
               <div className="trajectory-event-body">
                 <div className="trajectory-event-head">
                   <div>
-                    <span className="trajectory-tool-name">{record.name || 'unnamed tool'}</span>
+                    <span className="trajectory-tool-name">{record.name || '未命名工具'}</span>
                     <span className={`trace-state ${record.success ? 'success' : 'failure'}`}>
                       {record.success ? '成功' : '失败'}
                     </span>
                   </div>
                   <small>{formatDuration(record.duration_ms)}</small>
                 </div>
-                <p>{record.annotation || `Called ${record.name || 'a tool'}.`}</p>
+                <p>{record.annotation || `已调用 ${record.name || '一个工具'}。`}</p>
                 {record.error ? <div className="trace-error">{record.error}</div> : null}
                 <details className="trajectory-details">
                   <summary>查看输入和结果</summary>
