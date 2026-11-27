@@ -21,7 +21,7 @@ export function Background({ fetchRuntime, pushActivity }: BackgroundProps) {
       setDashboard((await response.json()) as AutonomyDashboardResponse);
     } catch (err) {
       setError(String(err));
-      pushActivity('error', 'Background unavailable', String(err));
+      pushActivity('error', '后台不可用', String(err));
     } finally {
       setLoading(false);
     }
@@ -40,15 +40,15 @@ export function Background({ fetchRuntime, pushActivity }: BackgroundProps) {
     <div className="runtime-page">
       <header className="page-head">
         <div className="page-head-text">
-          <span className="eyebrow">Runtime</span>
-          <h2>Background</h2>
+          <span className="eyebrow">运行时</span>
+          <h2>多 agent 画布</h2>
           <p className="settings-desc">
-            Read-only view of `/v1/autonomy/dashboard`. Workers and queued items live on the computer, not in this window.
+            只读查看 `/v1/autonomy/dashboard`。工作者和排队项在电脑上，不在这个窗口里。
           </p>
         </div>
         <div className="panel-actions">
           <button className="ghost" type="button" onClick={() => void loadDashboard()} disabled={loading}>
-            {loading ? 'Refreshing' : 'Refresh'}
+            {loading ? '正在刷新' : '刷新'}
           </button>
         </div>
       </header>
@@ -58,26 +58,26 @@ export function Background({ fetchRuntime, pushActivity }: BackgroundProps) {
       {dashboard ? (
         <section className="panel">
           <div className="panel-head">
-            <h2>Pool</h2>
+            <h2>池</h2>
             <span className={`status-chip ${dashboard.started ? 'ok' : 'idle'}`}>
-              {dashboard.started ? 'running' : 'stopped'}
+              {dashboard.started ? '运行中' : '已停止'}
             </span>
           </div>
           <div className="panel-body runtime-metrics">
-            <span>Ready {queue?.ready ?? 0}</span>
-            <span>Running {queue?.in_progress ?? 0}</span>
-            <span>Blocked {queue?.blocked ?? 0}</span>
-            <span>Done {queue?.done ?? 0}</span>
+            <span>就绪 {queue?.ready ?? 0}</span>
+            <span>运行中 {queue?.in_progress ?? 0}</span>
+            <span>阻塞 {queue?.blocked ?? 0}</span>
+            <span>完成 {queue?.done ?? 0}</span>
             <span>
-              Workers {pool?.busy_workers ?? 0}/{pool?.worker_count ?? 0}
+              工作者 {pool?.busy_workers ?? 0}/{pool?.worker_count ?? 0}
             </span>
-            <span>Idle {pool?.idle_workers ?? 0}</span>
-            {dashboard.last_heartbeat ? <span>Heartbeat {formatStamp(dashboard.last_heartbeat)}</span> : null}
+            <span>空闲 {pool?.idle_workers ?? 0}</span>
+            {dashboard.last_heartbeat ? <span>心跳 {formatStamp(dashboard.last_heartbeat)}</span> : null}
           </div>
         </section>
       ) : null}
 
-      {!loading && dashboard && !tasks.length ? <div className="empty-line">No background items</div> : null}
+      {!loading && dashboard && !tasks.length ? <div className="empty-line">还没有后台任务</div> : null}
 
       <div className="runtime-list">
         {tasks.map((task) => (

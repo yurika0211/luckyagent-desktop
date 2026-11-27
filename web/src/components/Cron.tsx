@@ -32,7 +32,7 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
       setRunning(Boolean(payload.running));
     } catch (err) {
       setError(String(err));
-      pushActivity('error', 'Cron unavailable', String(err));
+      pushActivity('error', '定时不可用', String(err));
     } finally {
       setLoading(false);
     }
@@ -64,11 +64,11 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
       setName('');
       setCommand('');
       setDescription('');
-      pushActivity('socket', 'Cron job created', trimmedSchedule);
+      pushActivity('socket', '已创建定时', trimmedSchedule);
       await loadJobs();
     } catch (err) {
       setError(String(err));
-      pushActivity('error', 'Create cron failed', String(err));
+      pushActivity('error', '创建定时失败', String(err));
     } finally {
       setBusy('');
     }
@@ -87,7 +87,7 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
       await loadJobs();
     } catch (err) {
       setError(String(err));
-      pushActivity('error', `${action} cron failed`, String(err));
+      pushActivity('error', action === 'pause' ? '暂停定时失败' : '恢复定时失败', String(err));
     } finally {
       setBusy('');
     }
@@ -100,11 +100,11 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
       const response = await fetchRuntime(`/v1/cron/${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (!response.ok) throw new Error(await errorFrom(response, 'delete cron'));
       setConfirmDelete('');
-      pushActivity('socket', 'Cron job deleted', id);
+      pushActivity('socket', '已删除定时', id);
       await loadJobs();
     } catch (err) {
       setError(String(err));
-      pushActivity('error', 'Delete cron failed', String(err));
+      pushActivity('error', '删除定时失败', String(err));
     } finally {
       setBusy('');
     }
@@ -119,19 +119,19 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
     <div className="runtime-page">
       <header className="page-head">
         <div className="page-head-text">
-          <span className="eyebrow">Runtime</span>
-          <h2>Cron</h2>
+          <span className="eyebrow">运行时</span>
+          <h2>定时</h2>
           <p className="settings-desc">
-            {running ? `Scheduler running · ${jobs.length} jobs` : `Scheduler stopped · ${jobs.length} jobs`}.
-            Create / pause / delete use the same `/v1/cron` paths as Android. A 405 means this runtime only lists jobs.
+            {running ? `调度运行中 · ${jobs.length} 个任务` : `调度已停止 · ${jobs.length} 个任务`}。
+            创建、暂停和删除走与安卓相同的 `/v1/cron`。返回 405 表示这个服务只能列出任务。
           </p>
         </div>
         <div className="panel-actions">
           <button className="ghost" type="button" onClick={() => setShowCreate((prev) => !prev)}>
-            {showCreate ? 'Cancel' : 'New job'}
+            {showCreate ? '取消' : '新建定时'}
           </button>
           <button className="ghost" type="button" onClick={() => void loadJobs()} disabled={loading}>
-            {loading ? 'Refreshing' : 'Refresh'}
+            {loading ? '正在刷新' : '刷新'}
           </button>
         </div>
       </header>
@@ -141,23 +141,23 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
       {showCreate ? (
         <section className="panel">
           <div className="panel-head">
-            <h2>New cron job</h2>
+            <h2>新建定时</h2>
           </div>
           <div className="panel-body runtime-form">
             <label className="field">
-              <span>Name</span>
-              <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Morning recap" />
+              <span>名称（可选）</span>
+              <input value={name} onChange={(event) => setName(event.target.value)} placeholder="早间摘要" />
             </label>
             <label className="field">
-              <span>Schedule</span>
+              <span>何时发生</span>
               <input value={schedule} onChange={(event) => setSchedule(event.target.value)} placeholder="每天 09:00" />
             </label>
             <label className="field">
-              <span>Command</span>
-              <textarea value={command} onChange={(event) => setCommand(event.target.value)} rows={3} placeholder="Prompt or shell command" />
+              <span>要做的事</span>
+              <textarea value={command} onChange={(event) => setCommand(event.target.value)} rows={3} placeholder="提示词或要执行的命令" />
             </label>
             <label className="field">
-              <span>Description</span>
+              <span>备注（可选）</span>
               <input value={description} onChange={(event) => setDescription(event.target.value)} />
             </label>
             <button
@@ -166,13 +166,13 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
               onClick={() => void createJob()}
               disabled={busy === 'create' || !schedule.trim() || !command.trim()}
             >
-              {busy === 'create' ? 'Creating' : 'Create'}
+              {busy === 'create' ? '正在创建' : '创建'}
             </button>
           </div>
         </section>
       ) : null}
 
-      {!loading && !jobs.length ? <div className="empty-line">No cron jobs yet</div> : null}
+      {!loading && !jobs.length ? <div className="empty-line">还没有定时任务</div> : null}
 
       <div className="runtime-list">
         {jobs.map((job) => {
@@ -189,10 +189,10 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
                 {job.description ? <p>{job.description}</p> : null}
                 <p className="muted">
                   {[
-                    job.next_run ? `next ${formatStamp(job.next_run)}` : '',
-                    job.last_run ? `last ${formatStamp(job.last_run)}` : '',
-                    `runs ${job.run_count ?? 0}`,
-                    (job.error_count ?? 0) > 0 ? `errors ${job.error_count}` : '',
+                    job.next_run ? `下次 ${formatStamp(job.next_run)}` : '',
+                    job.last_run ? `上次 ${formatStamp(job.last_run)}` : '',
+                    `已运行 ${job.run_count ?? 0}`,
+                    (job.error_count ?? 0) > 0 ? `错误 ${job.error_count}` : '',
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -205,20 +205,20 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
                     disabled={Boolean(busy)}
                     onClick={() => void act(job.id, paused ? 'resume' : 'pause')}
                   >
-                    {paused ? 'Resume' : 'Pause'}
+                    {paused ? '恢复' : '暂停'}
                   </button>
                   {deleting ? (
                     <>
                       <button className="ghost" type="button" disabled={Boolean(busy)} onClick={() => void remove(job.id)}>
-                        Confirm delete
+                        确认删除
                       </button>
                       <button className="ghost" type="button" onClick={() => setConfirmDelete('')}>
-                        Cancel
+                        取消
                       </button>
                     </>
                   ) : (
                     <button className="ghost" type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(job.id)}>
-                      Delete
+                      删除
                     </button>
                   )}
                 </div>

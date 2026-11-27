@@ -26,7 +26,7 @@ export function Tasks({ fetchRuntime, pushActivity }: TasksProps) {
       setTasks(payload.tasks || []);
     } catch (err) {
       setError(String(err));
-      pushActivity('error', 'Tasks unavailable', String(err));
+      pushActivity('error', '任务不可用', String(err));
     } finally {
       setLoading(false);
     }
@@ -58,19 +58,19 @@ export function Tasks({ fetchRuntime, pushActivity }: TasksProps) {
     <div className="runtime-page">
       <header className="page-head">
         <div className="page-head-text">
-          <span className="eyebrow">Runtime</span>
-          <h2>Tasks</h2>
-          <p className="settings-desc">Lists `/v1/tasks`. Opening a row loads that task's blackboard notes.</p>
+          <span className="eyebrow">运行时</span>
+          <h2>任务</h2>
+          <p className="settings-desc">列出 `/v1/tasks`。点开一行会读取该任务的黑板记录。</p>
         </div>
         <div className="panel-actions">
           <button className="ghost" type="button" onClick={() => void loadTasks()} disabled={loading}>
-            {loading ? 'Refreshing' : 'Refresh'}
+            {loading ? '正在刷新' : '刷新'}
           </button>
         </div>
       </header>
 
       {error ? <div className="empty-line error-text">{error}</div> : null}
-      {!loading && !tasks.length ? <div className="empty-line">No tasks yet</div> : null}
+      {!loading && !tasks.length ? <div className="empty-line">还没有任务</div> : null}
 
       <div className="runtime-list">
         {tasks.map((task) => {
@@ -101,14 +101,14 @@ export function Tasks({ fetchRuntime, pushActivity }: TasksProps) {
                       void loadBoard(task.id);
                     }}
                   >
-                    {open ? 'Hide blackboard' : 'Blackboard'}
+                    {open ? '收起黑板' : '黑板'}
                   </button>
                 </div>
                 {open ? (
                   <div className="runtime-board">
-                    {boardLoading ? <p className="muted">Loading blackboard…</p> : null}
+                    {boardLoading ? <p className="muted">正在读取黑板…</p> : null}
                     {boardError ? <p className="error-text">{boardError}</p> : null}
-                    {!boardLoading && !board.length && !boardError ? <p className="muted">No blackboard notes</p> : null}
+                    {!boardLoading && !board.length && !boardError ? <p className="muted">还没有黑板记录</p> : null}
                     {board.map((entry) => (
                       <div className="runtime-board-item" key={`${entry.key}-${entry.updated_at || ''}`}>
                         <strong>{entry.key}</strong>
