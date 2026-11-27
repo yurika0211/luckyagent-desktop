@@ -177,6 +177,14 @@ export function needsRemoteBridge(raw: string): boolean {
   return !checkLoopbackAddress(raw).ok && checkServiceAddress(raw).ok;
 }
 
+/**
+ * Loopback requests can carry the page key. A public host cannot: the browser
+ * would put the secret on its own request. The shell adds it on the bridge.
+ */
+export function pageMayAttachKey(raw: string): boolean {
+  return checkLoopbackAddress(raw).ok;
+}
+
 /** Loopback stays as-is. A public host is allowed only as an origin. */
 export function checkServiceAddress(raw: string): LoopbackCheck {
   const text = raw.trim();
@@ -243,6 +251,12 @@ export function onDisconnect(snapshot: ConnectionSnapshot): DisconnectView {
     lhDisabled: true,
     showRetry: true,
   };
+}
+
+/** Issue #10: a closed socket disables lh queries until the next open. */
+export function lhWritesEnabled(connected: boolean, view?: { lhDisabled: boolean }): boolean {
+  if (view) return !view.lhDisabled;
+  return connected;
 }
 
 export interface RefreshInput {

@@ -46,10 +46,12 @@ import {
   waitForBridge,
   classifyFailure,
   needsRemoteBridge,
+  pageMayAttachKey,
   decideRetry,
+  lhWritesEnabled,
   onDisconnect,
 } from './connectionPolicy';
-import { keyInUse, planConflictChoice, planKeyMigration, redactKey, webCopyMayBeDeleted, type KeyConflictChoice } from './keyMigration';
+import { applyMigrationStep, keyInUse, planConflictChoice, planKeyMigration, redactKey, webCopyMayBeDeleted, type KeyConflictChoice } from './keyMigration';
 import { mergeRuntimeInit } from './runtimeAuth';
 import {
   buildChatTimeline,
@@ -874,7 +876,7 @@ export function App() {
     if (lhDisabled) {
       throw new Error('lh disabled while disconnected');
     }
-    const next = mergeRuntimeInit(init, activeApiKey());
+    const next = mergeRuntimeInit(init, pageMayAttachKey(effectiveBase) ? activeApiKey() : '');
     if (remoteHttpBase) {
       return fetch(`${remoteHttpBase.replace(/\/+$/, '')}/api${path.startsWith('/') ? path : `/${path}`}`, next);
     }
@@ -1359,7 +1361,7 @@ export function App() {
       });
       setConnected(view.connected);
       setStaleSnapshot(view.stale);
-      setLhDisabled(false);
+      setLhDisabled(!lhWritesEnabled(view.connected, view));
       setSocketState('idle');
       if (streamRef.current) streamRef.current.scrollTop = view.scrollTop;
       pushFeed('disconnected');
@@ -1401,23 +1403,75 @@ export function App() {
     });
   }
 
+  function dropWebKey(nextKey: string) {
+    try {
+      localStorage.removeItem(API_KEY_STORAGE_KEY);
+    } catch {
+      /* keep the in-memory key even if storage is blocked */
+    }
+    setApiKey(nextKey);
+  }
+
+  async function commitStoreWrite(secret: string): Promise<boolean> {
+    const save = desktopBridge()?.saveKey;
+    if (!save) return false;
+    let readBack: string | null = null;
+    try {
+      readBack = await save(secret);
+    } catch {
+      return false;
+    }
+    if (!webCopyMayBeDeleted(secret, { wrote: true, readBack })) return false;
+    const desktop = desktopBridge();
+    // The shell keeps the bytes. The page only remembers that a key exists.
+    if (desktop) desktop.apiKey = '';
+    dropWebKey('');
+    return true;
+  }
+
+  async function migrateDesktopKey() {
+    const desktop = desktopBridge();
+    if (!desktop) return;
+    let web: string | null = null;
+    try {
+      web = localStorage.getItem(API_KEY_STORAGE_KEY);
+    } catch {
+      web = null;
+    }
+    const material = { stored: desktop.apiKey ?? null, web };
+    const step = planKeyMigration(material);
+    const action = applyMigrationStep(step, material, Boolean(desktop.saveKey));
+    if (action.pause) {
+      setKeyConflict(action.pause);
+      return;
+    }
+    if (action.writeSecret) {
+      const ok = await commitStoreWrite(action.writeSecret);
+      if (!ok) pushActivity('error', '密钥还在网页里', '安全存储没有读回同一份密钥，网页副本保留。');
+      return;
+    }
+    if (action.dropWeb) dropWebKey(action.use);
+  }
+
   function chooseKeyConflict(choice: KeyConflictChoice) {
     if (!keyConflict) return;
     const material = { stored: keyConflict.stored, web: keyConflict.web };
     const step = planConflictChoice(choice, material);
-    if (step.kind === 'drop-web') {
-      localStorage.removeItem(API_KEY_STORAGE_KEY);
-      setApiKey(keyConflict.stored);
+    const action = applyMigrationStep(step, material, Boolean(desktopBridge()?.saveKey));
+    if (action.dropWeb) {
+      dropWebKey(keyConflict.stored);
       setKeyConflict(null);
       return;
     }
-    if (step.kind === 'write-choice') {
-      const readBack = step.secret;
-      if (!webCopyMayBeDeleted(step.secret, { wrote: true, readBack })) return;
-      localStorage.removeItem(API_KEY_STORAGE_KEY);
-      setApiKey('');
+    if (!action.writeSecret) return;
+    void (async () => {
+      const ok = await commitStoreWrite(action.writeSecret as string);
+      if (!ok) {
+        pushActivity('error', '没有改用旧网页密钥', '安全存储没有读回，两份都还在。解决前只用安全存储里的密钥。');
+        return;
+      }
       setKeyConflict(null);
-    }
+    })();
   }
 
   function retryConnection() {
@@ -1757,6 +1811,11 @@ export function App() {
       const preferred = normalizeApiBase(desktop.apiBase) || desktop.apiBase;
       if (preferred && preferred !== apiBase) setApiBase(preferred);
     }
+    const onDesktopReady = () => {
+      void migrateDesktopKey();
+    };
+    window.addEventListener('lucky-desktop-ready', onDesktopReady);
+    void migrateDesktopKey();
 
     void loadDashboard();
     void loadSessions('');
@@ -1796,6 +1855,7 @@ export function App() {
 
     return () => {
       cancelled = true;
+      window.removeEventListener('lucky-desktop-ready', onDesktopReady);
       if (wsRef.current) wsRef.current.close();
       if (streamFrameRef.current !== null) window.cancelAnimationFrame(streamFrameRef.current);
     };

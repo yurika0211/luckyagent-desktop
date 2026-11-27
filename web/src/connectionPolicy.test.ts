@@ -10,9 +10,11 @@ import {
   deriveWsUrl,
   isAuthFailure,
   needsRemoteBridge,
+  pageMayAttachKey,
   reconnectDelayMs,
   classifyFailure,
   decideRetry,
+  lhWritesEnabled,
   onDisconnect,
 } from './connectionPolicy.ts';
 
@@ -24,6 +26,13 @@ test('unsent input survives disconnect and retry is offered', () => {
   assert.equal(view.stale, true);
   assert.equal(view.lhDisabled, true);
   assert.equal(view.showRetry, true);
+});
+
+test('fetchRuntime stays off while lh is disabled', () => {
+  const view = onDisconnect({ composer: '', scrollTop: 0, generation: 1 });
+  assert.equal(lhWritesEnabled(true, view), false);
+  assert.equal(lhWritesEnabled(false), false);
+  assert.equal(lhWritesEnabled(true), true);
 });
 
 test('retry does not resend a prior chat frame', () => {
@@ -104,6 +113,8 @@ test('non-loopback addresses are rejected and loopback with a port is kept', () 
   assert.equal(checkServiceAddress('gf.shiokou.asia').host, 'gf.shiokou.asia');
   assert.equal(needsRemoteBridge('https://gf.shiokou.asia'), true);
   assert.equal(needsRemoteBridge('http://127.0.0.1:9090'), false);
+  assert.equal(pageMayAttachKey('http://127.0.0.1:9090'), true);
+  assert.equal(pageMayAttachKey('https://gf.shiokou.asia'), false);
   assert.equal(checkServiceAddress('https://gf.shiokou.asia/extra').ok, false);
 });
 
