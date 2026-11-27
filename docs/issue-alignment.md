@@ -77,9 +77,35 @@
 | 700–900px 只固定导航栏；会话整页盖住聊天区。窄于 700px 导航和会话都整页打开，聊天留在底下 | #6 验收；安卓 rail 700dp、会话栏 900dp | `shellLayout.ts`；`.app.compact.nav-open`、`.sessions-overlay` | `shellLayout(820)`、`shellLayout(390)` | done |
 | 导航项为聊天、「这台电脑」（定时、渠道、插件、技能、服务器配置）、基础设置；基础设置在导航栏底部 | #6 导航内容；安卓 `computerNavItems` | `App.tsx` `.nav` / `.sidebar-foot` | 手动看 `App.tsx` 导航按钮顺序 | done |
 | 多出来的 Tasks、Background、Trajectory、Memory 留在「更多」 | #6 导航内容 | `App.tsx` `.nav-group`「更多」 | 同上 | done |
-| 服务器配置只留入口，不做配置页 | #6 导航内容 | 导航按钮 `disabled` | 同上 | done |
+| 服务器配置做成安卓 `RuntimeSettingsPanel` 同款页面（2026-11-28 用户要求「接口也要对齐」，取代原来的「只留入口」） | 用户 2026-11-28；安卓 `RuntimeSettingsPanel.kt` | `components/RuntimeConfig.tsx`；`runtimeConfigFields.ts` | `lhApi.test.ts` 分组与类型解析 | done |
 | 思考和工具收成折叠；取消、失败保留结束文案 | #7 正文（#6 的实现说明） | `chatTimeline.ts` `buildChatTimeline` / `processFoldLabel` | `chatTimeline.test.ts` | done |
 | 不改成手指滑动翻页；不改上传和会话协议 | #6 范围 | 窄窗口用整页覆盖代替安卓 pager，没有滑动手势 | 代码审计 | done |
+
+## 接口与界面对齐安卓（2026-11-28）
+
+用户要求「UI 还有各类接口也要对齐」。对照安卓 `LuckyAgentApi.kt` @1d3b991 的全部 49 个 `/api/v1` 路径。`web/src/apiCoverage.ts` 给每个路径写明桌面端在哪个文件调用；`web/src/lhApi.test.ts` 逐条检查调用真的存在，也检查 `lhApi.ts` 的每个函数接进了页面。
+
+| 安卓功能 | 接口 | 桌面实现 | 验证 |
+| --- | --- | --- | --- |
+| 顶栏上下文圆环 + 「当前上下文」面板（组成、窗口配置、上次压缩、分段） | `GET /v1/context?inspect=1&include_messages=1` | `components/ContextPanel.tsx`；切换会话和每轮结束时刷新 | 真页面截图：20,181 / 190,000 |
+| 压缩会话：进度气泡 → 「已压缩「标题」 · 前 → 后 · 去掉 N 条 · 来源」，然后重载历史和上下文 | `POST /v1/sessions/{id}/compact` | `App.tsx` `runCompact`；`chatExtras.ts` `compactResultLine` | `chatExtras.test.ts` |
+| 选择功能模型（对话在前，其他类别折叠）+ 思维强度 | `GET /v1/models?refresh=1`、`POST /v1/models/switch`、`GET/PUT /v1/models/effort` | `components/ModelSwitch.tsx`；输入框里的模型名改成按钮，连接后显示当前对话模型 | 真页面截图 |
+| 扩写草稿 | `POST /v1/chat/complete` `intent=expand` | 输入框「扩写」按钮 | 手动 |
+| 批准卡片：每 1.5 秒轮询；本套接字来的批准走 WS，其余走 REST；点了就先移除 | `GET/POST /v1/approvals` | `App.tsx` `decideApproval`、`.approval-card` | 手动 |
+| 人格名：输入框提示「问 {名字}」 | `GET /v1/soul` | `chatExtras.ts` `personaName` | `chatExtras.test.ts`；截图「问 柳濑小汐」 |
+| 定时任务结果投递 | `POST /v1/cron/results/devices`、`GET /v1/cron/results/pending`、`POST …/deliveries/{id}/ack` | `App.tsx`：注册为 `desktop` 渠道，每 60 秒拉取，写活动记录（有通知权限时弹系统通知），然后确认 | 手动 |
+| 定时任务执行记录 | `GET /v1/cron/results/tasks/{id}/executions` | `components/Cron.tsx`「执行记录」 | 手动 |
+| 任务详情：结果、子任务树、事件、agent 消息、黑板、规划轨迹（404 视为没有）、取消；旧协作任务列表 | `/v1/tasks/{id}[/tree,/events,/result,/trace,/cancel]`、`/v1/agents/messages`、`/v1/agents/tasks`、`/v1/agents/task`、`/v1/agents/cancel` | `components/Tasks.tsx` | 真页面截图 |
+| 后台任务详情 | `GET /v1/autonomy/tasks/{id}` | `components/Background.tsx` | 手动 |
+| 记忆概览和回忆列表 | `GET /v1/memory`、`GET /v1/memory/recall` | `components/MemoryGraph.tsx` `MemoryOverview` | 手动 |
+| 连接检查 | `GET /v1/health/detail`（含往返耗时）、`GET /v1/health/live` | `components/Settings.tsx` `HealthCheck` | 手动 |
+| 服务器配置（按服务器分组、预览校验、If-Match、清空密钥、从文件重载） | `GET /v1/config/schema`、`GET/PATCH /v1/config`、`POST /v1/config/reload` | `components/RuntimeConfig.tsx` | `lhApi.test.ts`；真页面截图 |
+
+不做的一条：`POST /v1/diagnostics/perf` 是安卓专用的帧率/卡顿上报，桌面网页没有对应的采样数据。
+
+定时任务结果的渠道：lh 按任务的 `channels` 建投递记录，默认只有 `android`，取件和确认都要求设备渠道等于投递渠道。桌面注册成 `desktop`，不冒充 `android`，否则会把手机的投递标成已送达。所以只有 `channels` 含 `desktop` 的任务会送到桌面。
+
+顺带修的一条：纯浏览器开发模式连回环地址且填了密钥时，聊天套接字以前直连 `ws://127.0.0.1:9090`，浏览器带不上密钥头，lh 回 401。现在也走 Vite 的 `/browser-ws`，由它补上头。
 
 ## #1 规划核对（不扩展）
 
@@ -103,6 +129,12 @@
 - `a6ffd03` `fix(#10)` 替换失败只停新进程
 - `bb52c0a` `docs(#10)` 矩阵收成一张七列表
 - 本轮待提交：矩阵引用改用 `#` 编号
+
+## 检查（2026-11-28，接口对齐）
+
+- `npm test --prefix web`：63 passed，0 failed。含 `each covered endpoint is really called from the named file`、`each lhApi call is wired into a page`
+- `npm run typecheck --prefix web`、`npm run build --prefix web`：通过
+- 纯浏览器连本机 lh（v0.24.0）截图：上下文面板、模型面板、服务器配置、任务详情、手机宽度顶栏
 
 ## 检查（2026-11-27）
 

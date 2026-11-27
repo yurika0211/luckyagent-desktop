@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AutonomyDashboardResponse, AutonomyTaskSummary } from '../types';
 import { errorFrom, formatStamp, type FetchRuntime, type PushActivity } from '../api';
+import { getAutonomyTask, type AutonomyTaskDetail } from '../lhApi';
 
 type BackgroundProps = {
   fetchRuntime: FetchRuntime;
@@ -11,6 +12,26 @@ export function Background({ fetchRuntime, pushActivity }: BackgroundProps) {
   const [dashboard, setDashboard] = useState<AutonomyDashboardResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [openId, setOpenId] = useState('');
+  const [detail, setDetail] = useState<AutonomyTaskDetail | null>(null);
+  const [detailError, setDetailError] = useState('');
+
+  // Android BackgroundTaskDetail: GET /v1/autonomy/tasks/{id}.
+  async function toggleDetail(id: string) {
+    if (openId === id) {
+      setOpenId('');
+      return;
+    }
+    setOpenId(id);
+    setDetail(null);
+    setDetailError('');
+    try {
+      const payload = await getAutonomyTask(fetchRuntime, id);
+      setDetail(payload.task || null);
+    } catch (err) {
+      setDetailError(String(err));
+    }
+  }
 
   async function loadDashboard() {
     setLoading(true);
@@ -95,6 +116,34 @@ export function Background({ fetchRuntime, pushActivity }: BackgroundProps) {
               </p>
               {task.result_preview ? <pre className="runtime-preview">{task.result_preview}</pre> : null}
               {task.error ? <p className="error-text">{task.error}</p> : null}
+              <div className="panel-actions">
+                <button className="ghost" type="button" onClick={() => void toggleDetail(task.id)}>{openId === task.id ? '收起' : '详情'}</button>
+              </div>
+              {openId === task.id ? (
+                <div className="task-detail">
+                  {!detail && !detailError ? <p className="muted">正在读取…</p> : null}
+                  {detailError ? <p className="error-text">{detailError}</p> : null}
+                  {detail ? (
+                    <>
+                      {[
+                        ['角色', detail.role],
+                        ['尝试', detail.attempts],
+                        ['重试', detail.retries],
+                        ['续跑', detail.continuations],
+                        ['已验证', detail.verified == null ? null : detail.verified ? '是' : '否'],
+                        ['阻塞原因', detail.block_reason],
+                        ['执行会话', detail.execution_session_id],
+                        ['标签', detail.tags?.join('、')],
+                      ]
+                        .filter(([, value]) => value !== null && value !== undefined && value !== '')
+                        .map(([label, value]) => (
+                          <div className="context-row" key={String(label)}><span>{label}</span><span>{String(value)}</span></div>
+                        ))}
+                      {detail.verification ? <pre className="runtime-preview">{detail.verification}</pre> : null}
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </article>
         ))}
