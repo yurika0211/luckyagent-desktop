@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import {
   buildChatTimeline,
   exposedReasoning,
-  initialRails,
   processFoldLabel,
   thinkingPanelTitle,
   visibleProcessSteps,
@@ -62,12 +61,6 @@ test('a finished fold counts steps, and an end notice replaces the count', () =>
   assert.equal(processFoldLabel({ steps, responding: false }), '思考了 2 步');
   assert.equal(processFoldLabel({ steps, responding: false, processNotice: '已取消' }), '已取消');
   assert.equal(processFoldLabel({ steps, responding: false, processNotice: '已取消', ownsTurn: false }), '思考了 2 步');
-});
-
-test('narrow windows start with both rails closed, mid windows keep only the nav', () => {
-  assert.deepEqual(initialRails(1440), { nav: true, sessions: true });
-  assert.deepEqual(initialRails(1000), { nav: true, sessions: false });
-  assert.deepEqual(initialRails(820), { nav: false, sessions: false });
 });
 
 test('thinking panel title counts visible steps', () => {

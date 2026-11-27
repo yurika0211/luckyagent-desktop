@@ -117,11 +117,6 @@ export function processFoldLabel(input: ProcessLabelInput): string {
   return `思考了 ${count} 步`;
 }
 
-/** Wide windows keep both rails. Mid widths drop the session rail. Narrow drops both. */
-export function initialRails(width: number): { nav: boolean; sessions: boolean } {
-  return { nav: width > 860, sessions: width > 1180 };
-}
-
 export function thinkingPanelTitle(steps: TimelineMessage[]): string {
   return `思考了 ${visibleProcessSteps(steps).length} 步`;
 }

@@ -67,19 +67,19 @@
 | 11 个目的地的用户操作 | #10 第一份交付物 | 矩阵 #1–#50 | 矩阵「验收条件」列 | done |
 | 语音输入 | 矩阵 #15 语音输入 | `surfaceOps.ts` `voiceInputAvailable` 固定 false | `voice input stays unavailable on the desktop page` | blocked：桌面页没有安卓录音器。解除条件是另开平台能力。步骤在 `docs/manual-acceptance.md` |
 
-## #6 左导航 / 中聊天 / 右会话
+## #6 导航栏 / 会话栏 / 聊天（对齐安卓平板）
 
 对照已有提交 `b24e8c8`、`b28ad24`、`71a1b2e`（#7）。
 
 | 条目 | 来源 | 实现 | 验证 | 状态 |
 | --- | --- | --- | --- | --- |
-| 宽窗口同时看到左导航、中聊天、右会话 | #6 验收 | `styles.css` `.sidebar` / `.main` / `.session-pane`；`initialRails` | `initialRails(1440)` | done |
-| 窄窗口导航从左打开、会话从右打开，聊天留在中间 | #6 验收 | `.sidebar-hidden` 负左边距，`.session-pane` 负右边距；`initialRails` | `initialRails(820)` | done |
-| 导航项为聊天、定时、渠道、插件、技能、服务器配置、基础设置 | #6 导航内容 | `App.tsx` `.nav` | 手动看 `App.tsx` 导航按钮顺序 | done |
+| 宽窗口（≥900px）同时看到左导航栏、会话栏、聊天。按安卓平板逻辑，会话栏在导航栏和聊天之间（原写「右会话」，2026-11-28 按用户要求改为对齐安卓） | #6 验收；安卓 `LuckyAgentAppRoot.kt` / `ChatScreen.kt` | `shellLayout.ts`；`styles.css` `.app.wide` / `.sessions-fixed` | `shellLayout.test.ts` `shellLayout(1440)` | done |
+| 700–900px 只固定导航栏；会话整页盖住聊天区。窄于 700px 导航和会话都整页打开，聊天留在底下 | #6 验收；安卓 rail 700dp、会话栏 900dp | `shellLayout.ts`；`.app.compact.nav-open`、`.sessions-overlay` | `shellLayout(820)`、`shellLayout(390)` | done |
+| 导航项为聊天、「这台电脑」（定时、渠道、插件、技能、服务器配置）、基础设置；基础设置在导航栏底部 | #6 导航内容；安卓 `computerNavItems` | `App.tsx` `.nav` / `.sidebar-foot` | 手动看 `App.tsx` 导航按钮顺序 | done |
 | 多出来的 Tasks、Background、Trajectory、Memory 留在「更多」 | #6 导航内容 | `App.tsx` `.nav-group`「更多」 | 同上 | done |
 | 服务器配置只留入口，不做配置页 | #6 导航内容 | 导航按钮 `disabled` | 同上 | done |
 | 思考和工具收成折叠；取消、失败保留结束文案 | #7 正文（#6 的实现说明） | `chatTimeline.ts` `buildChatTimeline` / `processFoldLabel` | `chatTimeline.test.ts` | done |
-| 不改成手指滑动翻页；不改上传和会话协议 | #6 范围 | 布局是栏位显隐，没有 pager | 代码审计 | done |
+| 不改成手指滑动翻页；不改上传和会话协议 | #6 范围 | 窄窗口用整页覆盖代替安卓 pager，没有滑动手势 | 代码审计 | done |
 
 ## #1 规划核对（不扩展）
 

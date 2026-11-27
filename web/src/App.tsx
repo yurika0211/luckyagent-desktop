@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   ActivityNote,
   ChatMessage,
@@ -71,9 +71,9 @@ import {
 } from './connectionPolicy';
 import { applyMigrationStep, keyInUse, planConflictChoice, planKeyMigration, redactKey, webCopyMayBeDeleted, type KeyConflictChoice } from './keyMigration';
 import { fetchRuntimeRequest } from './runtimeAuth';
+import { shellLayout } from './shellLayout';
 import {
   buildChatTimeline,
-  initialRails,
   processFoldLabel,
   thinkingPanelTitle,
   type TimelineItem,
@@ -713,8 +713,23 @@ export function App() {
   const [composer, setComposer] = useState('');
   const [rawLog, setRawLog] = useState('Waiting for runtime data...');
   const [loadingDashboard, setLoadingDashboard] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(() => initialRails(window.innerWidth).nav);
-  const [sessionsOpen, setSessionsOpen] = useState(() => initialRails(window.innerWidth).sessions);
+  // Android tablet logic: a fixed rail from 700px, a fixed session pane from 900px.
+  // Narrower windows open navigation or sessions as one full page at a time.
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  const [sessionPaneExpanded, setSessionPaneExpanded] = useState(true);
+  const [compactPage, setCompactPage] = useState<'nav' | 'sessions' | null>(null);
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCompactPage(null);
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [thinkingOpen, setThinkingOpen] = useState<TimelineItem | null>(null);
   const [liveSummary, setLiveSummary] = useState('');
@@ -2119,96 +2134,131 @@ export function App() {
     </div>
   );
 
+  const layout = shellLayout(windowWidth);
+  const sessionsFixed = view === 'chat' && layout.sessionPane && sessionPaneExpanded;
+  const sessionsOverlay = view === 'chat' && !sessionsFixed && compactPage === 'sessions';
+  const navOverlay = !layout.rail && compactPage === 'nav';
+  const chatBadge = connected ? '' : socketState === 'connecting' ? 'warn' : 'err';
+  const goTo = (next: WorkspaceView) => {
+    setView(next);
+    setCompactPage(null);
+  };
+  const navButton = (item: { view: WorkspaceView | null; label: string; icon: ReactNode; badge?: string; disabledTitle?: string }) => (
+    <button
+      key={item.label}
+      className={`nav-item ${item.view && view === item.view ? 'active' : ''}`}
+      type="button"
+      title={item.disabledTitle || item.label}
+      aria-current={item.view && view === item.view ? 'page' : undefined}
+      disabled={!item.view}
+      onClick={() => item.view && goTo(item.view)}
+    >
+      <span className="nav-icon">
+        {item.icon}
+        {item.badge ? <i className={`nav-badge ${item.badge}`} aria-label={item.badge === 'warn' ? '连接中' : '未连接'} /> : null}
+      </span>
+      <span className="nav-label">{item.label}</span>
+    </button>
+  );
+
   return (
-    <div className={`app ${sidebarOpen ? '' : 'sidebar-hidden'} ${sessionsOpen ? 'sessions-open' : ''} ${inspectorOpen ? 'inspector-open' : ''}`}>
-      <aside className="sidebar">
+    <div
+      className={[
+        'app',
+        layout.rail ? 'wide' : 'compact',
+        sessionsFixed ? 'sessions-fixed' : '',
+        sessionsOverlay ? 'sessions-overlay' : '',
+        navOverlay ? 'nav-open' : '',
+        inspectorOpen ? 'inspector-open' : '',
+      ].filter(Boolean).join(' ')}
+    >
+      <aside className="sidebar" aria-label="导航" aria-hidden={!layout.rail && !navOverlay}>
         <div className="sidebar-head">
           <div className="brand">
             <span className="brand-mark"><LogoMark /></span>
-            <span className="brand-name">LuckyAgent</span>
+            <span className="brand-text">
+              <span className="brand-name">LuckyAgent</span>
+              <span className="brand-sub">本地客户端</span>
+            </span>
           </div>
-          <button className="icon-button" type="button" title="收起导航" onClick={() => setSidebarOpen(false)}>
-            <IconPanel />
-          </button>
+          {!layout.rail ? (
+            <button className="icon-button" type="button" title="关闭导航" onClick={() => setCompactPage(null)}>
+              <IconClose />
+            </button>
+          ) : null}
         </div>
 
+        {!layout.rail ? (
+          <button className={`nav-status ${connectionTone}`} type="button" onClick={() => setConnectionOpen(true)}>
+            <span className="status-dot" />
+            <span className="nav-status-text">
+              <strong>{connectionLabel}</strong>
+              <small>{effectiveBase}</small>
+            </span>
+          </button>
+        ) : null}
+
         <nav className="nav">
-          <button className={`nav-item ${view === 'chat' ? 'active' : ''}`} type="button" onClick={() => setView('chat')}>
-            <IconChat />
-            <span>聊天</span>
-          </button>
-          <button className={`nav-item ${view === 'cron' ? 'active' : ''}`} type="button" onClick={() => setView('cron')}>
-            <IconClock />
-            <span>定时</span>
-          </button>
-          <button className={`nav-item ${view === 'gateways' ? 'active' : ''}`} type="button" onClick={() => setView('gateways')}>
-            <IconPlug />
-            <span>渠道</span>
-          </button>
-          <button className={`nav-item ${view === 'plugins' ? 'active' : ''}`} type="button" onClick={() => setView('plugins')}>
-            <IconPuzzle />
-            <span>插件</span>
-          </button>
-          <button className={`nav-item ${view === 'skills' ? 'active' : ''}`} type="button" onClick={() => setView('skills')}>
-            <IconSkill />
-            <span>技能</span>
-          </button>
-          <button className="nav-item" type="button" disabled title="服务器配置这次只留入口，页面还没做">
-            <IconGear />
-            <span>服务器配置</span>
-          </button>
-          <button className={`nav-item ${view === 'settings' ? 'active' : ''}`} type="button" onClick={() => setView('settings')}>
-            <IconGear />
-            <span>基础设置</span>
-          </button>
+          {navButton({ view: 'chat', label: '聊天', icon: <IconChat />, badge: chatBadge })}
+          <div className="nav-group">这台电脑</div>
+          {navButton({ view: 'cron', label: '定时', icon: <IconClock /> })}
+          {navButton({ view: 'gateways', label: '渠道', icon: <IconPlug /> })}
+          {navButton({ view: 'plugins', label: '插件', icon: <IconPuzzle /> })}
+          {navButton({ view: 'skills', label: '技能', icon: <IconSkill /> })}
+          {navButton({ view: null, label: '服务器配置', icon: <IconGear />, disabledTitle: '服务器配置这次只留入口，页面还没做' })}
           <div className="nav-group">更多</div>
-          <button className={`nav-item ${view === 'tasks' ? 'active' : ''}`} type="button" onClick={() => setView('tasks')}>
-            <IconList />
-            <span>任务</span>
-          </button>
-          <button className={`nav-item ${view === 'background' ? 'active' : ''}`} type="button" onClick={() => setView('background')}>
-            <IconLayers />
-            <span>多 agent 画布</span>
-          </button>
-          <button className={`nav-item ${view === 'trajectory' ? 'active' : ''}`} type="button" onClick={() => setView('trajectory')}>
-            <IconRoute />
-            <span>本轮轨迹</span>
-          </button>
-          <button className={`nav-item ${view === 'memory' ? 'active' : ''}`} type="button" onClick={() => setView('memory')}>
-            <IconGraph />
-            <span>记忆</span>
-          </button>
+          {navButton({ view: 'tasks', label: '任务', icon: <IconList /> })}
+          {navButton({ view: 'background', label: '多 agent 画布', icon: <IconLayers /> })}
+          {navButton({ view: 'trajectory', label: '本轮轨迹', icon: <IconRoute /> })}
+          {navButton({ view: 'memory', label: '记忆', icon: <IconGraph /> })}
         </nav>
 
         <div className="sidebar-foot">
-          {staleSnapshot ? <p className="stale-note">已加载内容不是最新状态。依赖服务的查询和写入已停用。</p> : null}
-          {!connected && socketState !== 'connecting' ? (
-            <button className="ghost" type="button" onClick={retryConnection}>重试</button>
-          ) : null}
-          <button className={`status-chip ${connectionTone}`} type="button" onClick={() => setConnectionOpen(true)}>
-            <span className="status-dot" />
-            <span>{connectionLabel}</span>
-          </button>
-          <button className="ghost" type="button" onClick={askRestart}>重启服务</button>
-          <button
-            className="icon-button"
-            type="button"
-            title={theme === 'dark' ? '浅色' : '深色'}
-            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-          >
-            {theme === 'dark' ? <IconSun /> : <IconMoon />}
-          </button>
+          {navButton({ view: 'settings', label: '基础设置', icon: <IconGear /> })}
+          <div className="sidebar-tools">
+            {!connected && socketState !== 'connecting' ? (
+              <button className="ghost" type="button" onClick={retryConnection}>重试</button>
+            ) : null}
+            {layout.rail ? (
+              <button className="icon-button" type="button" title="重启服务" onClick={askRestart}>
+                <IconRefresh />
+              </button>
+            ) : (
+              <button className="ghost" type="button" onClick={askRestart}>重启服务</button>
+            )}
+            <button
+              className="icon-button"
+              type="button"
+              title={theme === 'dark' ? '浅色' : '深色'}
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            >
+              {theme === 'dark' ? <IconSun /> : <IconMoon />}
+            </button>
+          </div>
         </div>
       </aside>
 
-      <aside className="session-pane" aria-label="会话">
+      <aside className="session-pane" aria-label="会话" aria-hidden={!sessionsFixed && !sessionsOverlay}>
         <div className="sidebar-head">
           <span className="brand-name">会话</span>
-          <button className="icon-button" type="button" title="收起会话" onClick={() => setSessionsOpen(false)}>
-            <IconPanel />
-          </button>
+          {sessionsFixed ? (
+            <button className="icon-button" type="button" title="收起会话" onClick={() => setSessionPaneExpanded(false)}>
+              <IconPanel />
+            </button>
+          ) : (
+            <button className="icon-button" type="button" title="回到聊天" onClick={() => setCompactPage(null)}>
+              <IconClose />
+            </button>
+          )}
         </div>
-        <button className="new-chat" type="button" onClick={() => void createSession()}>
+        <button
+          className="new-chat"
+          type="button"
+          onClick={() => {
+            setCompactPage(null);
+            void createSession();
+          }}
+        >
           <IconPlus />
           <span>新建会话</span>
         </button>
@@ -2285,7 +2335,14 @@ export function App() {
                 </div>
               ) : (
                 <>
-                  <button className="chat-main" type="button" onClick={() => void loadSessionHistory(item.id)}>
+                  <button
+                    className="chat-main"
+                    type="button"
+                    onClick={() => {
+                      setCompactPage(null);
+                      void loadSessionHistory(item.id);
+                    }}
+                  >
                     <span className="chat-title">{item.title || item.id}</span>
                     <span className="chat-meta">
                       {item.message_count ?? 0} messages · {sessionAge(item.updated_at || item.created_at)}
@@ -2353,9 +2410,22 @@ export function App() {
       <main className="main">
         <header className="topbar">
           <div className="topbar-left">
-            {!sidebarOpen ? (
-              <button className="icon-button" type="button" title="打开导航" onClick={() => setSidebarOpen(true)}>
+            {!layout.rail ? (
+              <button className="icon-button" type="button" title="打开导航" onClick={() => setCompactPage('nav')}>
                 <IconPanel />
+              </button>
+            ) : null}
+            {view === 'chat' && !sessionsFixed ? (
+              <button
+                className="icon-button"
+                type="button"
+                title="打开会话"
+                onClick={() => {
+                  if (layout.sessionPane) setSessionPaneExpanded(true);
+                  else setCompactPage('sessions');
+                }}
+              >
+                <IconList />
               </button>
             ) : null}
             <div className="topbar-title">
@@ -2373,11 +2443,6 @@ export function App() {
             <button className="icon-button" type="button" title="刷新" onClick={() => void loadDashboard()} disabled={loadingDashboard || lhDisabled}>
               <IconRefresh />
             </button>
-            {!sessionsOpen ? (
-              <button className="icon-button" type="button" title="打开会话" onClick={() => setSessionsOpen(true)}>
-                <IconList />
-              </button>
-            ) : null}
             <button
               className={`icon-button ${inspectorOpen ? 'active' : ''}`}
               type="button"
@@ -2388,6 +2453,7 @@ export function App() {
             </button>
           </div>
         </header>
+        {staleSnapshot ? <p className="stale-note main-stale-note">已加载内容不是最新状态。依赖服务的查询和写入已停用。</p> : null}
 
         {restartOpen ? (
           <div className="popover connection-popover" role="dialog" aria-label="重启服务">
@@ -2535,7 +2601,7 @@ export function App() {
                 <div className="hero">
                   <div className="hero-mark"><LogoMark /></div>
                   <h2>{greeting()}</h2>
-                  <p>{desktopBridge()?.isElectron ? '桌面正在启动本机服务，连上后会自动进入。也可以从右边打开以前的会话。' : '先连上电脑上的服务，或从右边打开以前的会话。'}</p>
+                  <p>{desktopBridge()?.isElectron ? '桌面正在启动本机服务，连上后会自动进入。也可以从会话列表打开以前的会话。' : '先连上电脑上的服务，或从会话列表打开以前的会话。'}</p>
                   <div className="hero-suggestions">
                     {SUGGESTIONS.map((item) => (
                       <button
