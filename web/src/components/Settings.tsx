@@ -122,7 +122,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
       const saved = await response.json() as RuntimeConfig;
       setConfig(saved);
       setAdvancedText(prettyConfig(saved));
-      pushActivity('status', '配置已保存', '之后的请求会使用新配置。敏感值仍然隐藏。');
+      pushActivity('status', '配置已保存', '即时项已经生效。需要重启的项只在这里提示，不会自动重启。');
     } catch (saveError) {
       const message = String(saveError);
       setError(message);

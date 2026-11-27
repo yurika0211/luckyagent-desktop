@@ -35,6 +35,21 @@ import {
 } from './fileAccept';
 import { buildChatOutboundFrame, createChatRequestId } from './chatOutbound';
 import {
+  approvalFrame,
+  buildOutboundMessage,
+  composerAfterLuckyCommand,
+  luckyComposerActions,
+  modelEffortRequest,
+  nextThinkingEffort,
+  quoteFromBubble,
+  restartPrompt,
+  restartRequest,
+  showsLuckyComposer,
+  voiceInputAvailable,
+  type MessageQuote,
+  type RestartRight,
+} from './surfaceOps';
+import {
   applySnapshotRefresh,
   beginRetry,
   checkLoopbackAddress,
@@ -716,6 +731,11 @@ export function App() {
   const [renamingSession, setRenamingSession] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [confirmDeleteSession, setConfirmDeleteSession] = useState<string | null>(null);
+  const [pendingQuote, setPendingQuote] = useState<MessageQuote | null>(null);
+  const [luckyActive, setLuckyActive] = useState(false);
+  const [thinkingEffort, setThinkingEffort] = useState('auto');
+  const [pendingApproval, setPendingApproval] = useState<{ id: string; title: string } | null>(null);
+  const [restartOpen, setRestartOpen] = useState(false);
   const [sessionWindowStart, setSessionWindowStart] = useState(0);
   const chatListRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -1673,6 +1693,13 @@ export function App() {
         void loadSessions('');
         break;
       }
+      case 'approval': {
+        const id = String(payload.id || payload.approval_id || '');
+        const title = String(payload.title || payload.message || '需要你确认');
+        if (id) setPendingApproval({ id, title });
+        pushActivity('status', '等待批准', title);
+        break;
+      }
       case 'error': {
         cancelStreamFlush();
         setLiveSummary('');
@@ -1697,9 +1724,54 @@ export function App() {
     }
   }
 
+  function quoteBubble(id: string, role: string, body: string) {
+    const quote = quoteFromBubble(id, role, body);
+    if (!quote) return;
+    setPendingQuote(quote);
+  }
+
+  function sendLucky(command: string) {
+    const draft = composerAfterLuckyCommand(composer);
+    setComposer(draft);
+    void runCommand(command);
+    if (command === '/lucky on') setLuckyActive(true);
+    if (command === '/lucky off' || command === '/lucky cancel') setLuckyActive(false);
+  }
+
+  function sendApproval(decision: 'approve' | 'reject') {
+    const frame = approvalFrame(pendingApproval?.id || '', decision);
+    const socket = wsRef.current;
+    if (!frame || !socket || socket.readyState !== WebSocket.OPEN || lhDisabled) {
+      pushActivity('error', '批准没有发出', '连接已断开，或这一条没有编号。');
+      return;
+    }
+    socket.send(JSON.stringify(frame));
+    pushActivity('socket', decision === 'approve' ? '已批准' : '已拒绝', frame.approval_id);
+    setPendingApproval(null);
+  }
+
+  function askRestart() {
+    setRestartOpen(true);
+  }
+
+  async function confirmRestart() {
+    const right = (desktopBridge()?.restartRight || 'none') as RestartRight;
+    const decision = restartRequest(true, right);
+    if (!decision.send) {
+      pushActivity('status', '没有重启', '这个窗口没有停止权。请你自己重启服务。');
+      setRestartOpen(false);
+      return;
+    }
+    const restart = desktopBridge()?.restartOwned;
+    const ok = restart ? await restart() : false;
+    pushActivity(ok ? 'status' : 'error', ok ? '已重启本次拉起的服务' : '重启没有完成', ok ? '页面会重新连接。' : '服务还是刚才那一份。');
+    setRestartOpen(false);
+    if (ok) connect();
+  }
+
   function sendMessage() {
     const text = composer.trim();
-    if (!text && attachments.length === 0) return;
+    if (!text && attachments.length === 0 && !pendingQuote) return;
     // Slash commands run against the runtime and never reach the model, so they
     // work whether or not the chat socket is connected.
     if (text.startsWith('/') && attachments.length === 0) {
@@ -1735,11 +1807,13 @@ export function App() {
     assistantBubbleRef.current = pushBubble('assistant', 'LuckyAgent', '', 'streaming');
     setSocketState('running');
     pushFeed('sent');
+    const outbound = buildOutboundMessage(text, pendingQuote);
     const frame = JSON.stringify(buildChatOutboundFrame(
-      text,
+      outbound,
       createChatRequestId(),
       ready.length > 0 ? ready : undefined,
     ));
+    setPendingQuote(null);
     sentFramesRef.current = [...sentFramesRef.current, frame];
     wsRef.current.send(frame);
   }
@@ -1927,6 +2001,44 @@ export function App() {
           ))}
         </div>
       ) : null}
+      {pendingQuote ? (
+        <div className="composer-notice" role="status">
+          <span>引用 {pendingQuote.role}：{pendingQuote.content.slice(0, 72)}</span>
+          <button className="text-button" type="button" onClick={() => setPendingQuote(null)}>取消引用</button>
+        </div>
+      ) : null}
+      {showsLuckyComposer(connected) ? (
+        <div className="composer-actions">
+          {luckyComposerActions(luckyActive).map((item) => (
+            <button className="ghost" type="button" key={item.command} onClick={() => sendLucky(item.command)}>{item.label}</button>
+          ))}
+          <button
+            className="ghost"
+            type="button"
+            onClick={() => {
+              const next = nextThinkingEffort(thinkingEffort);
+              const request = modelEffortRequest(next);
+              if (!request || lhDisabled) return;
+              setThinkingEffort(next);
+              void fetchRuntime(request.path, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: request.body,
+              }).catch((error) => pushActivity('error', '思维强度没有保存', String(error)));
+            }}
+          >
+            思维 {thinkingEffort}
+          </button>
+          {voiceInputAvailable() ? null : <span className="muted">语音输入在桌面页不可用</span>}
+        </div>
+      ) : null}
+      {pendingApproval ? (
+        <div className="composer-notice" role="status">
+          <span>等待批准：{pendingApproval.title}</span>
+          <button className="ghost" type="button" onClick={() => sendApproval('approve')}>批准</button>
+          <button className="ghost" type="button" onClick={() => sendApproval('reject')}>拒绝</button>
+        </div>
+      ) : null}
       {attachments.length > 0 && (
         <div className="attachments-preview">
           {attachments.map((item, index) => (
@@ -1985,7 +2097,7 @@ export function App() {
               className="send-button"
               type="button"
               onClick={connected ? sendMessage : () => connect()}
-              disabled={connected && (uploading || (!composer.trim() && attachments.length === 0))}
+              disabled={connected && (uploading || (!composer.trim() && attachments.length === 0 && !pendingQuote))}
               title={connected ? (uploading ? '等附件传完' : '发送') : '连接'}
             >
               {connected ? <IconArrowUp /> : <IconPlug />}
@@ -2066,6 +2178,7 @@ export function App() {
             <span className="status-dot" />
             <span>{connectionLabel}</span>
           </button>
+          <button className="ghost" type="button" onClick={askRestart}>重启服务</button>
           <button
             className="icon-button"
             type="button"
@@ -2265,6 +2378,26 @@ export function App() {
           </div>
         </header>
 
+        {restartOpen ? (
+          <div className="popover connection-popover" role="dialog" aria-label="重启服务">
+            {(() => {
+              const right = (desktopBridge()?.restartRight || 'none') as RestartRight;
+              const prompt = restartPrompt(right, busy);
+              return (
+                <>
+                  <div className="popover-head"><strong>{prompt.title || '重启服务'}</strong></div>
+                  <p>{prompt.body}</p>
+                  <div className="popover-actions">
+                    <button className="ghost" type="button" onClick={() => setRestartOpen(false)}>取消</button>
+                    {prompt.canRestart ? (
+                      <button className="primary" type="button" onClick={() => void confirmRestart()}>确认重启</button>
+                    ) : null}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        ) : null}
         {keyConflict ? (
           <div className="popover connection-popover" role="dialog" aria-label="密钥冲突">
             <div className="popover-head"><strong>密钥冲突</strong></div>
@@ -2490,6 +2623,9 @@ export function App() {
                             ) : null}
                             {msg.body && !streaming ? (
                               <div className="turn-actions">
+                                <button className="icon-button tiny" type="button" title="引用" onClick={() => quoteBubble(msg.id, msg.role, msg.body || '')}>
+                                  <IconClip />
+                                </button>
                                 <button className="icon-button tiny" type="button" title="Copy" onClick={() => void copyMessage(msg.id, msg.body || '')}>
                                   {copiedId === msg.id ? <IconCheck /> : <IconCopy />}
                                 </button>

@@ -10,6 +10,10 @@ declare global {
     isElectron: boolean;
     /** Shell writes the secret and returns the read-back. Null means the web copy stays. */
     saveKey?: (secret: string) => Promise<string | null>;
+    /** owned: this window started lh. attached: leave it alone. */
+    restartRight?: 'owned' | 'attached' | 'none';
+    /** Restarts only the child this window started. False means the shell refused. */
+    restartOwned?: () => Promise<boolean>;
     windowControl?: (action: 'close' | 'minimize' | 'maximize') => Promise<boolean>;
   }
 

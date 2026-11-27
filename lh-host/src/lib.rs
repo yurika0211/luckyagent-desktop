@@ -754,6 +754,26 @@ pub fn restart_owned(session: &Session) -> bool {
     session.owns_stop && session.kind == SessionKind::Spawn
 }
 
+/// Starts the replacement before the old child is stopped. A failed start
+/// leaves the original session running. An attached session is not touched.
+pub fn replace_owned(session: &mut Session) -> Result<(), HostError> {
+    if !restart_owned(session) {
+        return Err(HostError {
+            message: "这个窗口没有停止权".to_string(),
+            log_tail: String::new(),
+        });
+    }
+    let config = HostConfig {
+        lh_path: Some(session.binary.clone()),
+        bind_addr: session.bind.clone(),
+        start_port: session.port,
+    };
+    let next = spawn_and_wait(&config, session.binary.clone(), session.port, session.logs.clone())?;
+    stop_owned(session);
+    *session = next;
+    Ok(())
+}
+
 fn stop_owned(session: &mut Session) {
     let Some(child) = session.child.as_mut() else {
         return;
@@ -941,10 +961,34 @@ mod tests {
             desktop: PathBuf::from("/tmp/unused-desktop.log"),
             lh: PathBuf::from("/tmp/unused-lh.log"),
         };
-        let session = rediscover("127.0.0.1", 9090, PathBuf::from("lh"), logs);
+        let mut session = rediscover("127.0.0.1", 9090, PathBuf::from("lh"), logs);
         assert_eq!(session.kind(), SessionKind::Attach);
         assert!(!session.owns_stop());
         assert!(!restart_owned(&session));
+        let err = replace_owned(&mut session).expect_err("attach");
+        assert!(err.message.contains("没有停止权"));
+        assert_eq!(session.kind(), SessionKind::Attach);
+    }
+
+    #[test]
+    fn replace_owned_keeps_the_child_when_the_binary_is_missing() {
+        let logs = LogPaths {
+            desktop: PathBuf::from("/tmp/unused-desktop.log"),
+            lh: PathBuf::from("/tmp/unused-lh.log"),
+        };
+        let mut session = Session {
+            kind: SessionKind::Spawn,
+            bind: "127.0.0.1".into(),
+            port: 9,
+            binary: PathBuf::from("/no/such/lh"),
+            child: None,
+            logs,
+            owns_stop: true,
+        };
+        assert!(replace_owned(&mut session).is_err());
+        assert!(session.owns_stop());
+        assert_eq!(session.port(), 9);
+        assert_eq!(session.binary(), PathBuf::from("/no/such/lh"));
     }
 
     #[test]

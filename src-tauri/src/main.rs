@@ -47,7 +47,7 @@ fn main() {
     };
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![save_desktop_key])
+        .invoke_handler(tauri::generate_handler![save_desktop_key, restart_desktop_lh])
         .on_page_load(|webview, payload| {
             let Some(window) = webview.app_handle().get_webview_window(webview.label()) else {
                 return;
@@ -305,6 +305,19 @@ fn save_desktop_key(app: tauri::AppHandle, secret: String) -> Option<String> {
     Some(read_back)
 }
 
+/// Restarts only the child this window spawned. An attached lh returns false.
+/// A failed replacement leaves the original session in place.
+#[tauri::command]
+fn restart_desktop_lh(state: tauri::State<'_, HostState>) -> bool {
+    let Ok(mut slot) = state.session.lock() else {
+        return false;
+    };
+    let Some(session) = slot.as_mut() else {
+        return false;
+    };
+    lh_host::replace_owned(session).is_ok()
+}
+
 fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {
     let Some(state) = window.try_state::<HostState>() else {
         return;
@@ -325,10 +338,18 @@ fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {
         .map(|value| !value.is_empty())
         .unwrap_or(false);
     let key_json = if key_present { "\"\"" } else { "null" };
+    let restart_right = state
+        .session
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().map(lh_host::restart_owned))
+        .map(|owned| if owned { "owned" } else { "attached" })
+        .unwrap_or("none");
     let base_json = serde_json::to_string(&base).unwrap_or_else(|_| "\"http://127.0.0.1:9090\"".to_string());
     // saveKey returns the read-back or null. The key is an argument, not a log line.
+    // restartOwned is false when this window did not start lh.
     let script = format!(
-        "window.luckyDesktop = {{ platform: 'tauri', apiBase: {base_json}, apiKey: {key_json}, isElectron: false, saveKey: function(secret) {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(null); return tauri.core.invoke('save_desktop_key', {{ secret: secret }}).then(function(value) {{ return value == null ? null : String(value); }}).catch(function() {{ return null; }}); }} }};"
+        "window.luckyDesktop = {{ platform: 'tauri', apiBase: {base_json}, apiKey: {key_json}, isElectron: false, restartRight: '{restart_right}', saveKey: function(secret) {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(null); return tauri.core.invoke('save_desktop_key', {{ secret: secret }}).then(function(value) {{ return value == null ? null : String(value); }}).catch(function() {{ return null; }}); }}, restartOwned: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(false); return tauri.core.invoke('restart_desktop_lh').then(function(value) {{ return value === true; }}).catch(function() {{ return false; }}); }} }};"
     );
     let _ = window.eval(script);
 }
