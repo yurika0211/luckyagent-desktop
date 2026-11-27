@@ -6,17 +6,24 @@ import { fileURLToPath } from 'node:url';
 
 const docs = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs');
 
+const REQUIRED = ['安卓位置', '接口', '网页', '桌面', '缺失原因', '目标仓库', '验收条件'];
+
 function cells(line: string): string[] {
-  return line.split('|').slice(1, -1).map((cell) => cell.trim());
+  return line.split(/(?<!\\)\|/).slice(1, -1).map((cell) => cell.trim());
 }
 
 function matrixRows(text: string): Map<number, string> {
   const rows = new Map<number, string>();
+  let actionAt = -1;
   for (const line of text.split('\n')) {
     if (!line.startsWith('|')) continue;
-    const [id, , action] = cells(line);
-    if (!/^\d+$/.test(id)) continue;
-    rows.set(Number(id), action);
+    const row = cells(line);
+    if (row[0] === '#') {
+      actionAt = row.indexOf('用户操作');
+      continue;
+    }
+    if (!/^\d+$/.test(row[0] || '')) continue;
+    rows.set(Number(row[0]), row[actionAt]);
   }
   return rows;
 }
@@ -28,6 +35,27 @@ function expand(body: string): number[] {
   for (let n = Number(match[1]); n <= Number(match[2]); n += 1) out.push(n);
   return out;
 }
+
+test('matrix rows have ten cells when split on unescaped pipes', () => {
+  const lines = readFileSync(resolve(docs, 'issue-10-matrix.md'), 'utf8').split('\n');
+  const table = lines.filter((line) => line.startsWith('|'));
+  assert.equal(table.length, 54);
+  const header = cells(table[0]);
+  assert.equal(header.length, 10);
+  assert.deepEqual(header.slice(0, 3), ['#', '目的地', '用户操作']);
+  const requiredAt = REQUIRED.map((name) => {
+    const index = header.indexOf(name);
+    assert.ok(index >= 0, name);
+    return index;
+  });
+  const data = table.filter((line) => /^\| \d+ \|/.test(line));
+  assert.equal(data.length, 52);
+  for (const line of data) {
+    const row = cells(line);
+    assert.equal(row.length, 10, line);
+    for (const index of requiredAt) assert.notEqual(row[index], '', line);
+  }
+});
 
 test('alignment cites matrix ids and the operation name matches', () => {
   const rows = matrixRows(readFileSync(resolve(docs, 'issue-10-matrix.md'), 'utf8'));
