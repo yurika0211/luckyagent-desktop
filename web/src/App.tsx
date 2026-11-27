@@ -33,6 +33,7 @@ import {
   formatDropRejections,
   hasFilePayload,
 } from './fileAccept';
+import { buildChatOutboundFrame, createChatRequestId } from './chatOutbound';
 import {
   buildChatTimeline,
   initialRails,
@@ -1484,15 +1485,11 @@ export function App() {
     assistantBubbleRef.current = pushBubble('assistant', 'LuckyAgent', '', 'streaming');
     setSocketState('running');
     pushFeed('sent');
-    wsRef.current.send(JSON.stringify({
-      type: 'chat',
-      data: {
-        message: text,
-        stream: true,
-        max_iterations: 8,
-        attachments: ready.length > 0 ? ready : undefined,
-      },
-    }));
+    wsRef.current.send(JSON.stringify(buildChatOutboundFrame(
+      text,
+      createChatRequestId(),
+      ready.length > 0 ? ready : undefined,
+    )));
   }
 
   // Enter sends, Shift+Enter inserts a newline — the same shortcut the Claude web chat uses.
