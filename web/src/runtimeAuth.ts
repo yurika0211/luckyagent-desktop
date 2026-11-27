@@ -28,6 +28,8 @@ export interface RuntimeFetchInput {
   remoteHttpBase: string;
   proxyPath: string;
   directPath: string;
+  /** Browser mode talking to a public lh skips the local /lh-api proxy. */
+  preferDirect?: boolean;
   fetchImpl?: typeof fetch;
 }
 
@@ -43,6 +45,7 @@ export async function fetchRuntimeRequest(input: RuntimeFetchInput): Promise<Res
     const path = input.path.startsWith('/') ? input.path : `/${input.path}`;
     return fetchImpl(`${base}/api${path}`, next);
   }
+  if (input.preferDirect) return fetchImpl(input.directPath, next);
   try {
     const response = await fetchImpl(input.proxyPath, next);
     if (response.ok || response.status !== 502) return response;

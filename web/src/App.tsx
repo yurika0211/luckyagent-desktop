@@ -52,8 +52,11 @@ import {
 import {
   applySnapshotRefresh,
   beginRetry,
+  authHeader,
+  browserDevSocket,
   checkLoopbackAddress,
   checkServiceAddress,
+  connectionActivity,
   connectionForHost,
   deriveWsUrl,
   isAuthFailure,
@@ -898,7 +901,8 @@ export function App() {
       init,
       lhDisabled,
       apiKey: activeApiKey(),
-      pageMayAttachKey: pageMayAttachKey(effectiveBase),
+      pageMayAttachKey: pageMayAttachKey(effectiveBase, Boolean(desktopBridge())),
+      preferDirect: !desktopBridge() && needsRemoteBridge(effectiveBase),
       remoteHttpBase,
       proxyPath: runtimeProxyPath(path),
       directPath: runtimeDirectPath(path),
@@ -1295,12 +1299,9 @@ export function App() {
     connectionGenRef.current = generation;
     let socketBase = effectiveBase;
     const derived = deriveWsUrl(nextConnection.apiBase, nextConnection.wsUrl);
-    if (needsRemoteBridge(effectiveBase)) {
-      if (!desktopBridge()) {
-        noteFailure(undefined, undefined, true);
-        pushActivity('error', '网络异常', '公网地址要在桌面窗口里连接，浏览器带不上密钥');
-        return;
-      }
+    const inShell = Boolean(desktopBridge());
+    const browserPublic = !inShell && needsRemoteBridge(effectiveBase);
+    if (inShell && needsRemoteBridge(effectiveBase)) {
       socketBase = 'ws://127.0.0.1:19091';
       setRemoteHttpBase('http://127.0.0.1:19091');
       const up = await waitForBridge('http://127.0.0.1:19091/api/v1/health/live');
@@ -1309,6 +1310,8 @@ export function App() {
         pushActivity('error', '网络异常', '到公网的转发还没听');
         return;
       }
+    } else if (browserPublic) {
+      setRemoteHttpBase('');
     } else if (!checkLoopbackAddress(effectiveBase).ok) {
       noteFailure(undefined, undefined, true);
       pushActivity('error', '服务地址无效', '只接受 127.0.0.1、localhost 或 ::1');
@@ -1324,25 +1327,38 @@ export function App() {
       pushActivity('error', '服务地址无效', socketBase);
       return;
     }
-    if (!needsRemoteBridge(effectiveBase) && derived) {
-      try {
-        const derivedUrl = new URL(derived);
-        wsUrl.protocol = derivedUrl.protocol;
-        wsUrl.pathname = derivedUrl.pathname || '/api/v1/ws';
-      } catch {
+    if (!(inShell && needsRemoteBridge(effectiveBase))) {
+      if (derived) {
+        try {
+          const derivedUrl = new URL(derived);
+          wsUrl.protocol = derivedUrl.protocol;
+          wsUrl.pathname = derivedUrl.pathname || '/api/v1/ws';
+        } catch {
+          wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+          wsUrl.pathname = '/api/v1/ws';
+        }
+      } else {
         wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
         wsUrl.pathname = '/api/v1/ws';
       }
     } else {
-      wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl.protocol = 'ws:';
       wsUrl.pathname = '/api/v1/ws';
     }
     wsUrl.search = new URLSearchParams({ session: target }).toString();
+    let socketHref = wsUrl.toString();
+    if (browserPublic && window.location.port) {
+      const header = authHeader(nextConnection.apiKey, nextConnection.useBearer);
+      document.cookie = header
+        ? `lh_browser_auth=${encodeURIComponent(`${header.name}|${header.value}`)}; Path=/; SameSite=Strict`
+        : 'lh_browser_auth=; Path=/; Max-Age=0; SameSite=Strict';
+      socketHref = browserDevSocket(window.location.origin, nextConnection.apiBase, target);
+    }
 
     if (wsRef.current) wsRef.current.close();
 
     setSocketState('connecting');
-    const socket = new WebSocket(wsUrl.toString());
+    const socket = new WebSocket(socketHref);
     wsRef.current = socket;
     socketSessionRef.current = target;
 
@@ -1354,7 +1370,7 @@ export function App() {
       setLhDisabled(false);
       setFailureHint('');
       setSocketState('connected');
-      pushActivity('socket', '已连接', `${target} · ${wsUrl.toString()}`);
+      pushActivity('socket', '已连接', `${target} · ${connectionActivity(socketHref, nextConnection.apiKey)}`);
       pushFeed(`connected ${target}`);
       const refreshed = applySnapshotRefresh({
         composer,
@@ -2469,6 +2485,11 @@ export function App() {
                 />
                 <span className="muted">关闭则用 X-API-Key</span>
               </label>
+              {desktopBridge() ? null : (
+                <p className="settings-desc" style={{ marginTop: 0 }}>
+                  浏览器模式下 token 保存在本浏览器。
+                </p>
+              )}
               <div className="popover-actions">
                 <button className="ghost" type="button" onClick={() => void loadSessionHistory()}>读取历史</button>
                 <button className="ghost" type="button" onClick={() => void createSession()}>新建会话</button>

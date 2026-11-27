@@ -13,7 +13,15 @@
 - 页面的聊天套接字和接口请求只打 `127.0.0.1:19091`。页面地址栏、状态行和日志不出现密钥。
 - 桌面壳读已保存的公网地址和密钥，由壳向上游加 `Authorization: Bearer` 或 `X-API-Key`。
 - 回环地址不经过转发，直接连本机 `lh`。`lh` 的监听地址仍只允许回环（`validate_bind`）。
-- 独立浏览器打开公网地址时不启转发，页面报「公网地址要在桌面窗口里连接」。
+- 桌面壳里，页面不直连公网。独立浏览器的规则在 2026-11-28 改过，见下方「纯浏览器」。
+
+## 纯浏览器（2026-11-28）
+
+用户决定：没有桌面壳、没有 `window.luckyDesktop` 时，页面可以填写 lh 的 URL 和 token，直接连接，包括 `https://gf.shiokou.asia` 这类公网地址。有桌面壳时，页面仍只连 `127.0.0.1:19091`，密钥由壳添加并进安全存储。
+
+2026-11-28 对 `https://gf.shiokou.asia` 做了 OPTIONS 预检。`Origin: http://localhost:5173` 与 `http://127.0.0.1:5173` 都返回 204，并回显该 Origin，允许 `Authorization` 和 `X-API-Key`。所以浏览器的 HTTP 请求直接发往填写的地址，不经 Vite 的 `/lh-api`。
+
+浏览器 WebSocket 不能带上述请求头，lh 也不读 query 里的密钥，且套接字的 Origin 必须与目标主机相同。开发服务器因此增加 `/browser-ws`：token 放在 `lh_browser_auth` cookie，由 Vite 在转发时写成请求头。生产环境的静态页没有这个中间件；目标 lh 若不接受页面 Origin 的套接字升级，聊天通道连不上。HTTP 仍按上面的 CORS 结果直连。
 
 ## #11 桌面端连接公网 lh
 
@@ -21,7 +29,7 @@
 | --- | --- | --- | --- | --- |
 | 页面加载后壳读取已保存的服务地址和客户端密钥 | #11 做法 | `src-tauri/src/main.rs` `watch_remote_snapshot` / `REMOTE_SNAPSHOT_JS` | 手动：桌面窗口写入 `lh-gui-api-base` 后约 400ms 壳重读。无图形窗口，未在本机点过 | done |
 | 非回环地址在 `127.0.0.1:19091` 开转发，壳向上游带密钥 | #11 做法 | `src-tauri/src/remote_bridge.rs` `start` / `auth_header` / `write_upgrade` | `loopback_stays_direct`、`auth_header_trims_and_picks_one` | done |
-| 页面聊天套接字和接口请求走本机转发 | #11 做法 | `web/src/App.tsx` `connect` / `fetchRuntime`；`pageMayAttachKey` 让公网请求不自带密钥 | `non-loopback addresses are rejected and loopback with a port is kept` | done |
+| 桌面壳里，页面聊天套接字和接口请求走本机转发，公网请求不自带密钥 | #11 做法 | `web/src/App.tsx` `connect` / `fetchRuntime`；`pageMayAttachKey(base, true)` | `browser mode attaches the key on a public host and the shell still bridges without it` | done |
 | 回环地址直接连接，不经过转发 | #11 做法 | `remote_bridge.rs` `needs_bridge`；`App.tsx` `connect` 的 else 分支 | 同上，以及 `needsRemoteBridge('http://127.0.0.1:9090') === false` | done |
 | 密钥不进日志、状态行或页面地址栏 | #11 做法 | `remote_bridge.rs` `auth_header` 只放请求头；`App.tsx` `pushActivity` 的连接文案是套接字地址 | 手动：连接活动只含 `ws://127.0.0.1:19091/api/v1/ws?session=…`。密钥红线靠代码审计 | done |
 | 按安卓同一套选头、推导地址并切换主机 | #11 后续提交 `61e3a93` | `connectionPolicy.ts` `authHeader` / `deriveWsUrl` / `connectionForHost`；Rust 侧同名函数。上游握手密钥由 `fresh_websocket_key` 现取，不用 RFC 示例 | `auth header trims…`、`ws url follows the android scheme map…`、`a host change drops a copied key…`；Rust `host_switch_drops_the_previous_key`、`a_fresh_key_is_16_bytes_and_not_the_rfc_sample` | done |
@@ -44,13 +52,13 @@
 | 发送密钥前确认身份；不匹配则不发密钥、不装网页、不停占用进程 | #10 连接与进程 | `lh-host` `decide_identity` / `gate_attach`；`start` 在 product 不匹配时返回 | `identity_mismatch_refuses_key_ui_and_stop` | done |
 | 产品标识不是密码学认证；不新增协议字段 | #10 未决 | `identity_from_health_body` 只读已有 `product` | 同上。健康正文今天没有 product，未标记的健康服务仍附着 | done |
 | 端口空闲才拉起；只能重启本次拉起的 lh | #10 连接与进程 | `start` / `restart_owned` / `stop` | `refused_spawns_with_addr_and_stop_kills`、`occupied_non_health_skips_to_next_port` | done |
-| 地址只允许三个回环名（页面保存的客户端地址） | #10 配置与密钥 | `checkLoopbackAddress`；`lh-host` `accept_client_address` | `non-loopback addresses…`、`client_address_allows_only_three_names` | done |
+| 桌面壳保存的客户端地址仍只允许三个回环名；壳自己的监听不变 | #10 配置与密钥 | `checkLoopbackAddress`；`lh-host` `accept_client_address` | `non-loopback addresses…`、`client_address_allows_only_three_names` | done |
 | lh 监听不绑非回环 | #10 / #1 | `validate_bind` | `reject_non_loopback_bind` | done |
 | 公网地址由壳代连，页面仍只连回环转发 | #11 做法，用来满足上一条与 #11 | 见 #11 表 | 见 #11 表 | done |
 | 首次发现网页密钥时迁入系统安全存储，读回成功才删网页副本 | #10 配置与密钥 | `keyMigration.ts` `planKeyMigration` / `webCopyMayBeDeleted`；`App.tsx` `migrateDesktopKey`；`main.rs` `save_desktop_key` | `web key is deleted only after a matching read-back`、`equal copies drop the web copy…`。Secret Service 本身未在本机写入 | done |
 | 两份密钥冲突时暂停，只能保留现有或改用旧网页密钥；未解决时只用安全存储 | #10 配置与密钥 | `planKeyMigration` / `keyInUse` / `chooseKeyConflict` | `a conflict uses only the stored key until the user chooses` | done |
 | 选择只展示脱敏；日志不得出现密钥 | #10 配置与密钥 | `redactKey` | `redaction never returns the secret` | done |
-| 独立浏览器保持原行为 | #10 配置与密钥 | `migrateDesktopKey` 在没有 `window.luckyDesktop` 时直接返回 | 手动：浏览器里没有 `luckyDesktop`，`lh-gui-api-key` 留在 localStorage | done |
+| 纯浏览器可填写 http(s) 地址和 token 并直连，含公网 | 用户 2026-11-28 决定，替换「独立浏览器连公网会拒绝」 | 无 `window.luckyDesktop` 时 `pageMayAttachKey` 对公网为 true；`App.tsx` 连接弹层。token 在 localStorage。开发套接字经 Vite `/browser-ws`，cookie `lh_browser_auth` 只给开发服务器加头 | `browser mode attaches the key…`、`connection activity does not contain the token` | done |
 | 11 个目的地拆到用户操作的对照矩阵 | #10 第一份交付物 | `docs/issue-10-matrix.md` 矩阵 #1–#52，同一张表，七列齐全 | 该表「验收条件」列 | done。假设，待用户确认：矩阵按这张表算拆完 |
 | 只有 Linux 真机验收通过的操作计入最终对齐 | #10 验收 | 代码路径已有。真窗口步骤在 `docs/manual-acceptance.md` | 本机未跑 | blocked：本机没有 webkit。解除条件：装好 `libwebkit2gtk-4.1-0` 后按 `docs/manual-acceptance.md` 点完 |
 | Linux 安全存储具体实现 | #10 未决 | `lh-host/src/secret_store.rs` `SessionSecret`，会话总线 Secret Service | `write_and_read_back_keeps_the_secret_only_when_it_matches` | done。假设，待用户确认：就用这一份，不再换实现 |

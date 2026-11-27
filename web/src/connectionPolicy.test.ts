@@ -6,6 +6,8 @@ import {
   checkLoopbackAddress,
   authHeader,
   checkServiceAddress,
+  browserDevSocket,
+  connectionActivity,
   connectionForHost,
   deriveWsUrl,
   isAuthFailure,
@@ -114,8 +116,26 @@ test('non-loopback addresses are rejected and loopback with a port is kept', () 
   assert.equal(needsRemoteBridge('https://gf.shiokou.asia'), true);
   assert.equal(needsRemoteBridge('http://127.0.0.1:9090'), false);
   assert.equal(pageMayAttachKey('http://127.0.0.1:9090'), true);
-  assert.equal(pageMayAttachKey('https://gf.shiokou.asia'), false);
+  assert.equal(pageMayAttachKey('http://127.0.0.1:9090', true), true);
+  assert.equal(pageMayAttachKey('https://gf.shiokou.asia'), true);
+  assert.equal(pageMayAttachKey('https://gf.shiokou.asia', true), false);
   assert.equal(checkServiceAddress('https://gf.shiokou.asia/extra').ok, false);
+});
+
+test('browser mode attaches the key on a public host and the shell still bridges without it', () => {
+  assert.equal(pageMayAttachKey('https://gf.shiokou.asia', false), true);
+  assert.equal(needsRemoteBridge('https://gf.shiokou.asia'), true);
+  assert.equal(pageMayAttachKey('https://gf.shiokou.asia', true), false);
+});
+
+test('connection activity does not contain the token', () => {
+  const secret = 'desk-token-value';
+  const leaked = `wss://gf.shiokou.asia/api/v1/ws?session=1&k=${secret}`;
+  const line = connectionActivity(leaked, secret);
+  assert.equal(line.includes(secret), false);
+  const socket = browserDevSocket('http://127.0.0.1:5173', 'https://gf.shiokou.asia', 'main');
+  assert.equal(socket.includes(secret), false);
+  assert.equal(connectionActivity(socket, secret).includes(secret), false);
 });
 
 test('auth header trims, skips an empty key, and picks Bearer or X-API-Key', () => {

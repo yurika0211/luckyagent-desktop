@@ -172,17 +172,40 @@ export async function waitForBridge(url: string, budgetMs = 4000): Promise<boole
   return false;
 }
 
-/** True when the page must ask the shell to add X-API-Key. */
+/** True when a desktop shell must dial this host. The page itself does not decide the runtime. */
 export function needsRemoteBridge(raw: string): boolean {
   return !checkLoopbackAddress(raw).ok && checkServiceAddress(raw).ok;
 }
 
 /**
- * Loopback requests can carry the page key. A public host cannot: the browser
- * would put the secret on its own request. The shell adds it on the bridge.
+ * Desktop shell: only a loopback request may carry the page key. A public host
+ * goes through the shell bridge, which adds the header.
+ * Plain browser (no shell): any accepted http(s) origin may carry the page key.
  */
-export function pageMayAttachKey(raw: string): boolean {
+export function pageMayAttachKey(raw: string, inDesktopShell = false): boolean {
+  if (!inDesktopShell) return checkServiceAddress(raw).ok;
   return checkLoopbackAddress(raw).ok;
+}
+
+/** Activity text is the socket address. A token that leaked into it is removed. */
+export function connectionActivity(socketUrl: string, secret: string): string {
+  const token = secret.trim();
+  if (!token) return socketUrl;
+  return socketUrl.split(token).join('');
+}
+
+/**
+ * Dev-only same-origin socket. The token is not part of this URL.
+ * Vite reads it from the `lh_browser_auth` cookie and adds the upstream header.
+ * A built static page has no such hop. Chat sockets then need the lh to accept
+ * the page Origin, which the current lh upgrade check does not.
+ */
+export function browserDevSocket(pageHttpOrigin: string, upstream: string, session: string): string {
+  const wsOrigin = pageHttpOrigin.replace(/^http/i, 'ws').replace(/\/+$/, '');
+  const url = new URL('/browser-ws', wsOrigin);
+  url.searchParams.set('session', session);
+  url.searchParams.set('upstream', upstream);
+  return url.toString();
 }
 
 /** Loopback stays as-is. A public host is allowed only as an origin. */
