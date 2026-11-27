@@ -659,11 +659,40 @@ pub fn start(config: &HostConfig, env: &dyn Env) -> Result<Session, HostError> {
     ))
 }
 
+struct SpawnWait {
+    deadline: Duration,
+    poll: Duration,
+    health_timeout: Duration,
+}
+
+fn production_wait() -> SpawnWait {
+    SpawnWait {
+        deadline: SPAWN_DEADLINE,
+        poll: POLL_INTERVAL,
+        health_timeout: HEALTH_TIMEOUT,
+    }
+}
+
 fn spawn_and_wait(
     config: &HostConfig,
     binary: PathBuf,
     port: u16,
     logs: LogPaths,
+) -> Result<Session, HostError> {
+    spawn_child_for(config, binary, port, logs, &production_wait(), false)
+}
+
+/// Waits only on `child`. A timeout signals that process group, never whatever
+/// else is already listening on `port`.
+/// `require_new_listener` is for a replacement on a port the old process still
+/// holds. A healthy reply from that old process is not a successful start.
+fn spawn_child_for(
+    config: &HostConfig,
+    binary: PathBuf,
+    port: u16,
+    logs: LogPaths,
+    wait: &SpawnWait,
+    require_new_listener: bool,
 ) -> Result<Session, HostError> {
     if let Some(parent) = logs.lh.parent() {
         fs::create_dir_all(parent).map_err(|err| fail(&logs, format!("lh log dir: {err}")))?;
@@ -693,40 +722,66 @@ fn spawn_and_wait(
         command.process_group(0);
     }
     let child = command.spawn().map_err(|err| fail(&logs, format!("spawn lh: {err}")))?;
+    let child_pid = child.id();
+    match wait_until_healthy(child, &config.bind_addr, port, binary, logs, wait, require_new_listener, child_pid) {
+        Ok(session) => Ok(session),
+        Err((mut failed, err)) => {
+            stop_owned(&mut failed);
+            Err(err)
+        }
+    }
+}
+
+fn wait_until_healthy(
+    child: Child,
+    bind: &str,
+    port: u16,
+    binary: PathBuf,
+    logs: LogPaths,
+    wait: &SpawnWait,
+    require_new_listener: bool,
+    child_pid: u32,
+) -> Result<Session, (Session, HostError)> {
     let mut session = Session {
         kind: SessionKind::Spawn,
-        bind: config.bind_addr.clone(),
+        bind: bind.to_string(),
         port,
         binary,
         child: Some(child),
         logs,
         owns_stop: true,
     };
-
-    let deadline = Instant::now() + SPAWN_DEADLINE;
+    let deadline = Instant::now() + wait.deadline;
     loop {
-        if probe_health(&session.bind, session.port, HEALTH_TIMEOUT).is_healthy() {
+        let healthy = probe_health(&session.bind, session.port, wait.health_timeout).is_healthy();
+        let listener_is_new = !require_new_listener || port_listener_is(child_pid, port);
+        if healthy && listener_is_new {
             desktop_log(&session.logs, &format!("spawned healthy on {port}"));
             return Ok(session);
         }
         if let Some(child) = session.child.as_mut() {
             if let Ok(Some(status)) = child.try_wait() {
                 let tail = tail_lines(&session.logs.lh, LOG_TAIL_LINES);
-                return Err(HostError {
-                    message: format!("lh exited before healthy: {status}"),
-                    log_tail: tail,
-                });
+                return Err((
+                    session,
+                    HostError {
+                        message: format!("lh exited before healthy: {status}"),
+                        log_tail: tail,
+                    },
+                ));
             }
         }
         if Instant::now() >= deadline {
             let tail = tail_lines(&session.logs.lh, LOG_TAIL_LINES);
-            stop_owned(&mut session);
-            return Err(HostError {
-                message: format!("lh did not become healthy within {}s", SPAWN_DEADLINE.as_secs()),
-                log_tail: tail,
-            });
+            return Err((
+                session,
+                HostError {
+                    message: format!("lh did not become healthy within {}s", wait.deadline.as_secs()),
+                    log_tail: tail,
+                },
+            ));
         }
-        thread::sleep(POLL_INTERVAL);
+        thread::sleep(wait.poll);
     }
 }
 
@@ -756,22 +811,98 @@ pub fn restart_owned(session: &Session) -> bool {
 
 /// Starts the replacement before the old child is stopped. A failed start
 /// leaves the original session running. An attached session is not touched.
+///
+/// The same port is still occupied by the old process, so a healthy probe
+/// there is not proof that the new child is up. The new child must be the
+/// listener, and it must still be running. A timeout or an early exit stops
+/// only that new child. The old child keeps the session.
 pub fn replace_owned(session: &mut Session) -> Result<(), HostError> {
+    replace_owned_for(session, &production_wait())
+}
+
+fn replace_owned_for(session: &mut Session, wait: &SpawnWait) -> Result<(), HostError> {
     if !restart_owned(session) {
         return Err(HostError {
             message: "这个窗口没有停止权".to_string(),
             log_tail: String::new(),
         });
     }
+    let original_pid = session.child.as_ref().map(Child::id);
     let config = HostConfig {
         lh_path: Some(session.binary.clone()),
         bind_addr: session.bind.clone(),
         start_port: session.port,
     };
-    let next = spawn_and_wait(&config, session.binary.clone(), session.port, session.logs.clone())?;
+    let spawned = spawn_child_for(
+        &config,
+        session.binary.clone(),
+        session.port,
+        session.logs.clone(),
+        wait,
+        true,
+    );
+    let mut next = match spawned {
+        Ok(next) => next,
+        Err(err) => return Err(err),
+    };
+    let replacement_alive = match next.child.as_mut().and_then(|child| child.try_wait().ok()) {
+        Some(status) => status.is_none(),
+        None => false,
+    };
+    let same_process = next.child.as_ref().map(Child::id) == original_pid;
+    if !replacement_alive || same_process {
+        let message = if same_process {
+            "新进程与原进程是同一个，不替换".to_string()
+        } else {
+            "新进程在健康检查时已经退出".to_string()
+        };
+        let tail = tail_lines(&next.logs.lh, LOG_TAIL_LINES);
+        stop_owned(&mut next);
+        return Err(HostError { message, log_tail: tail });
+    }
     stop_owned(session);
     *session = next;
     Ok(())
+}
+
+/// True when `pid` is the process listening on loopback `port`.
+fn port_listener_is(pid: u32, port: u16) -> bool {
+    #[cfg(unix)]
+    {
+        let needle = format!(":{port:04X}");
+        let Ok(table) = fs::read_to_string("/proc/net/tcp") else {
+            return false;
+        };
+        let mut inodes = Vec::new();
+        for line in table.lines().skip(1) {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() < 10 || cols[3] != "0A" || !cols[1].ends_with(needle.as_str()) {
+                continue;
+            }
+            inodes.push(format!("socket:[{}]", cols[9]));
+        }
+        if inodes.is_empty() {
+            return false;
+        }
+        let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) else {
+            return false;
+        };
+        for fd in fds.flatten() {
+            let Ok(link) = fs::read_link(fd.path()) else {
+                continue;
+            };
+            let text = link.to_string_lossy();
+            if inodes.iter().any(|inode| text.as_ref() == inode) {
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (pid, port);
+        false
+    }
 }
 
 fn stop_owned(session: &mut Session) {
@@ -989,6 +1120,119 @@ mod tests {
         assert!(session.owns_stop());
         assert_eq!(session.port(), 9);
         assert_eq!(session.binary(), PathBuf::from("/no/such/lh"));
+        assert!(session.child.is_none());
+    }
+
+    fn short_wait() -> SpawnWait {
+        SpawnWait {
+            deadline: Duration::from_millis(350),
+            poll: Duration::from_millis(40),
+            health_timeout: Duration::from_millis(80),
+        }
+    }
+
+    /// Answers health probes with HTTP 500 so they finish immediately.
+    fn occupy_unhealthy(port: u16) -> std::thread::JoinHandle<()> {
+        thread::spawn(move || {
+            let listener = TcpListener::bind(("127.0.0.1", port)).expect("occupy");
+            let _ = listener.set_nonblocking(true);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut sock, _)) => {
+                        let _ = sock.write_all(b"HTTP/1.1 500 No\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno");
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        })
+    }
+
+    fn spawn_grouped(binary: &Path) -> Child {
+        let mut command = Command::new(binary);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        command.spawn().expect("spawn grouped")
+    }
+
+    fn owned_session(binary: PathBuf, port: u16, child: Child, logs: LogPaths) -> Session {
+        Session {
+            kind: SessionKind::Spawn,
+            bind: "127.0.0.1".into(),
+            port,
+            binary,
+            child: Some(child),
+            logs,
+            owns_stop: true,
+        }
+    }
+
+    fn pid_alive(pid: u32) -> bool {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+
+    #[test]
+    fn replace_owned_timeout_stops_only_the_new_child() {
+        let port = unused_loopback_port();
+        let occupier = occupy_unhealthy(port);
+        thread::sleep(Duration::from_millis(20));
+        let dir = scratch();
+        let hang = dir.join("hang");
+        write_exec(&hang, "#!/bin/sh\nwhile true; do sleep 1; done\n");
+        let old = spawn_grouped(&hang);
+        let old_pid = old.id();
+        let logs = LogPaths {
+            desktop: dir.join("desktop.log"),
+            lh: dir.join("lh.log"),
+        };
+        let mut session = owned_session(hang, port, old, logs);
+        let err = replace_owned_for(&mut session, &short_wait()).expect_err("timeout");
+        assert!(err.message.contains("did not become healthy") || err.message.contains("已经退出"), "{}", err.message);
+        assert!(pid_alive(old_pid), "original {old_pid} died");
+        assert_eq!(session.child.as_ref().map(Child::id), Some(old_pid));
+        assert!(session.owns_stop());
+        assert_eq!(session.kind(), SessionKind::Spawn);
+        assert_eq!(session.port(), port);
+        stop(&mut session);
+        let _ = occupier.join();
+        let gone = (0..30).any(|_| {
+            thread::sleep(Duration::from_millis(50));
+            !pid_alive(old_pid)
+        });
+        assert!(gone, "original {old_pid} still alive after explicit stop");
+    }
+
+    #[test]
+    fn replace_owned_early_exit_keeps_the_original() {
+        let port = unused_loopback_port();
+        let occupier = occupy_unhealthy(port);
+        thread::sleep(Duration::from_millis(20));
+        let dir = scratch();
+        let old_bin = dir.join("old");
+        write_exec(&old_bin, "#!/bin/sh\nwhile true; do sleep 1; done\n");
+        let exit_bin = dir.join("exit");
+        write_exec(&exit_bin, "#!/bin/sh\nexit 7\n");
+        let old = spawn_grouped(&old_bin);
+        let old_pid = old.id();
+        let logs = LogPaths {
+            desktop: dir.join("desktop.log"),
+            lh: dir.join("lh.log"),
+        };
+        let mut session = owned_session(exit_bin, port, old, logs);
+        let err = replace_owned_for(&mut session, &short_wait()).expect_err("exit");
+        assert!(err.message.contains("exited before healthy"), "{}", err.message);
+        assert!(pid_alive(old_pid), "original {old_pid} died");
+        assert_eq!(session.child.as_ref().map(Child::id), Some(old_pid));
+        assert!(session.owns_stop());
+        assert_eq!(session.port(), port);
+        stop(&mut session);
+        let _ = occupier.join();
     }
 
     #[test]

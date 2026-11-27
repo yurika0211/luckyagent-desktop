@@ -18,3 +18,36 @@ export function mergeRuntimeInit(init: RequestInit | undefined, apiKey: string):
   next.headers = headers;
   return next;
 }
+
+export interface RuntimeFetchInput {
+  path: string;
+  init?: RequestInit;
+  lhDisabled: boolean;
+  apiKey: string;
+  pageMayAttachKey: boolean;
+  remoteHttpBase: string;
+  proxyPath: string;
+  directPath: string;
+  fetchImpl?: typeof fetch;
+}
+
+/** Issue #10: while disconnected, a runtime call rejects and does not fetch. */
+export async function fetchRuntimeRequest(input: RuntimeFetchInput): Promise<Response> {
+  if (input.lhDisabled) {
+    throw new Error('lh disabled while disconnected');
+  }
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const next = mergeRuntimeInit(input.init, input.pageMayAttachKey ? input.apiKey : '');
+  if (input.remoteHttpBase) {
+    const base = input.remoteHttpBase.replace(/\/+$/, '');
+    const path = input.path.startsWith('/') ? input.path : `/${input.path}`;
+    return fetchImpl(`${base}/api${path}`, next);
+  }
+  try {
+    const response = await fetchImpl(input.proxyPath, next);
+    if (response.ok || response.status !== 502) return response;
+  } catch {
+    // Fall through to the direct runtime URL below.
+  }
+  return fetchImpl(input.directPath, next);
+}

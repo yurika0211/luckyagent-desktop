@@ -67,7 +67,7 @@ import {
   onDisconnect,
 } from './connectionPolicy';
 import { applyMigrationStep, keyInUse, planConflictChoice, planKeyMigration, redactKey, webCopyMayBeDeleted, type KeyConflictChoice } from './keyMigration';
-import { mergeRuntimeInit } from './runtimeAuth';
+import { fetchRuntimeRequest } from './runtimeAuth';
 import {
   buildChatTimeline,
   initialRails,
@@ -892,22 +892,17 @@ export function App() {
     setSocketState('error');
   }
 
-  async function fetchRuntime(path: string, init?: RequestInit): Promise<Response> {
-    if (lhDisabled) {
-      throw new Error('lh disabled while disconnected');
-    }
-    const next = mergeRuntimeInit(init, pageMayAttachKey(effectiveBase) ? activeApiKey() : '');
-    if (remoteHttpBase) {
-      return fetch(`${remoteHttpBase.replace(/\/+$/, '')}/api${path.startsWith('/') ? path : `/${path}`}`, next);
-    }
-    const proxyPath = runtimeProxyPath(path);
-    try {
-      const response = await fetch(proxyPath, next);
-      if (response.ok || response.status !== 502) return response;
-    } catch {
-      // Fall through to the direct runtime URL below.
-    }
-    return fetch(runtimeDirectPath(path), next);
+  function fetchRuntime(path: string, init?: RequestInit): Promise<Response> {
+    return fetchRuntimeRequest({
+      path,
+      init,
+      lhDisabled,
+      apiKey: activeApiKey(),
+      pageMayAttachKey: pageMayAttachKey(effectiveBase),
+      remoteHttpBase,
+      proxyPath: runtimeProxyPath(path),
+      directPath: runtimeDirectPath(path),
+    });
   }
 
   async function loadDashboard() {
