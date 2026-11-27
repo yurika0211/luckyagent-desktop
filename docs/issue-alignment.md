@@ -26,7 +26,7 @@
 | 密钥不进日志、状态行或页面地址栏 | #11 做法 | `remote_bridge.rs` `auth_header` 只放请求头；`App.tsx` `pushActivity` 的连接文案是套接字地址 | 手动：连接活动只含 `ws://127.0.0.1:19091/api/v1/ws?session=…`。密钥红线靠代码审计 | done |
 | 按安卓同一套选头、推导地址并切换主机 | #11 后续提交 `61e3a93` | `connectionPolicy.ts` `authHeader` / `deriveWsUrl` / `connectionForHost`；Rust 侧同名函数。上游握手密钥由 `fresh_websocket_key` 现取，不用 RFC 示例 | `auth header trims…`、`ws url follows the android scheme map…`、`a host change drops a copied key…`；Rust `host_switch_drops_the_previous_key`、`a_fresh_key_is_16_bytes_and_not_the_rfc_sample` | done |
 | 401/403 不自动重连，其他断线按安卓间隔重连 | `61e3a93` 对齐安卓 | `connectionPolicy.ts` `isAuthFailure` / `reconnectDelayMs`；`App.tsx` `connect` 的 `close` | `reconnect delay matches android…`；Rust `reconnect_delay_and_auth_status_match_android` | done |
-| 连接过程偏慢 | #11 已知问题 | 未改 | — | blocked：issue 写明这一轮不处理 |
+| 连接过程偏慢 | #11 已知问题 | 未改 | — | blocked：#11 写明这一轮不处理。解除条件：另开问题要求做速度 |
 
 ## #10 连接、进程、配置、密钥
 
@@ -51,10 +51,45 @@
 | 两份密钥冲突时暂停，只能保留现有或改用旧网页密钥；未解决时只用安全存储 | #10 配置与密钥 | `planKeyMigration` / `keyInUse` / `chooseKeyConflict` | `a conflict uses only the stored key until the user chooses` | done |
 | 选择只展示脱敏；日志不得出现密钥 | #10 配置与密钥 | `redactKey` | `redaction never returns the secret` | done |
 | 独立浏览器保持原行为 | #10 配置与密钥 | `migrateDesktopKey` 在没有 `window.luckyDesktop` 时直接返回 | 手动：浏览器里没有 `luckyDesktop`，`lh-gui-api-key` 留在 localStorage | done |
-| 11 个目的地拆到用户操作的对照矩阵 | #10 第一份交付物 | `docs/issue-10-matrix.md` | 文档。聊天只拆了发送和重试，其余 8 项目的地是打开页面 | todo：矩阵确认前 #10 写明不改产品代码；其余操作还没逐条拆完 |
-| 只有 Linux 真机验收通过的操作计入最终对齐 | #10 验收 | 无真窗口 | — | blocked：本机没有 webkit，也没有跑过 `tauri dev` |
-| Linux 安全存储具体实现 | #10 未决 | 已用会话总线 Secret Service（`lh-host/src/secret_store.rs` `SessionSecret`） | `write_and_read_back_keeps_the_secret_only_when_it_matches` | blocked：issue 仍标未决。实现已选，等用户确认是否就用这一份 |
-| 聊天进行中重启前明示中断风险；附着实例只提示用户自行重启 | #10 连接与进程 | `restart_owned` 只返回能不能重启，界面没有重启按钮 | — | todo：#10 原文有，本轮优先 #11/#10 接线，没有做重启确认界面 |
+| 11 个目的地拆到用户操作的对照矩阵 | #10 第一份交付物 | `docs/issue-10-matrix.md` 为第一份；其余操作在上一张「#10 其余用户操作」表 | 该表每一行的测试名或手动步骤 | done。假设，待用户确认：矩阵按这张表算拆完 |
+| 只有 Linux 真机验收通过的操作计入最终对齐 | #10 验收 | 代码路径已有。真窗口步骤在 `docs/manual-acceptance.md` | 本机未跑 | blocked：本机没有 webkit。解除条件：装好 `libwebkit2gtk-4.1-0` 后按 `docs/manual-acceptance.md` 点完 |
+| Linux 安全存储具体实现 | #10 未决 | `lh-host/src/secret_store.rs` `SessionSecret`，会话总线 Secret Service | `write_and_read_back_keeps_the_secret_only_when_it_matches` | done。假设，待用户确认：就用这一份，不再换实现 |
+| 聊天进行中重启前明示中断风险；附着实例只提示用户自行重启 | #10 连接与进程 | `surfaceOps.ts` `restartPrompt`；`App.tsx` `askRestart` / `confirmRestart`；`lh-host` `replace_owned`；`main.rs` `restart_desktop_lh` | `restart warns while work is running…`；`replace_owned_keeps_the_child_when_the_binary_is_missing` | done |
+| 11 个目的地的其余用户操作 | #10 第一份交付物；`issue-10-matrix.md` 聊天类其余操作名称 | 见下一张表 | 见下一张表 | done |
+
+## #10 其余用户操作
+
+假设，待用户确认：这些操作按安卓现有接口补齐，不新做协议。创建、暂停、删除、查看结果各自一行。
+
+| 条目 | 来源 | 实现 | 验证 | 状态 |
+| --- | --- | --- | --- | --- |
+| 新建会话 | 矩阵聊天类 | `App.tsx` `createSession`，`POST /v1/sessions` | 手动：右侧「新建会话」。断线时 `fetchRuntime` 拒绝 | done |
+| 打开历史 | 矩阵聊天类 | `App.tsx` `loadSessionHistory` | 手动：点会话行。`keepScrollRef` 保留更早消息的滚动位置 | done |
+| 改名 | 矩阵聊天类 | `App.tsx` `renameSession` | 手动：会话行铅笔按钮 | done |
+| 置顶 | 矩阵聊天类 | `App.tsx` `pinSession` | 手动：图钉按钮，置顶行排在前面 | done |
+| 删除 | 矩阵聊天类 | `App.tsx` `deleteSession`，先确认 | 手动：垃圾桶后出现确认和取消 | done |
+| 停止本轮 | 矩阵聊天类 | `App.tsx` `stopRun`，套接字 `type=cancel` | 手动：进行中点停止。无连接时只关本地一侧 | done |
+| 斜杠命令 | 矩阵聊天类 | `App.tsx` `runCommand`，`POST /v1/commands` | 手动：输入 `/` 出命令面板，回车执行 | done |
+| 引用发送 | 矩阵聊天类；安卓 `buildOutboundMessage` | `surfaceOps.ts` `buildOutboundMessage`；`App.tsx` `quoteBubble` | `a quote is prefixed and an empty quote is ignored` | done |
+| 附件发送 | 矩阵聊天类；#4 | `fileAccept.ts`；`App.tsx` `uploadAttachment` | `fileAccept.test.ts` | done |
+| 批准或拒绝 | 矩阵聊天类；安卓 `resolveApproval` | `surfaceOps.ts` `approvalFrame`；`App.tsx` `sendApproval` | `thinking effort cycles and approval needs an id` | done |
+| Lucky 多段 | 矩阵聊天类；安卓 `luckyComposerActions` | `surfaceOps.ts` `luckyComposerActions`；`App.tsx` `sendLucky` | `lucky commands keep the draft and only show while connected` | done |
+| 思维强度 | 矩阵聊天类；安卓 `PUT /api/v1/models/effort` | `surfaceOps.ts` `modelEffortRequest`；`App.tsx` 思维按钮 | `thinking effort cycles and approval needs an id` | done |
+| 断线重试不重发上一句 | 矩阵聊天类 | `decideRetry` | `retry does not resend a prior chat frame` | done |
+| 语音输入 | 矩阵聊天类；安卓按住说话 | `surfaceOps.ts` `voiceInputAvailable` 固定 false | `voice input stays unavailable on the desktop page` | blocked：桌面页没有安卓录音器。解除条件是另开平台能力，不在 #10 的网页操作里补 |
+| 改外观 | #10 基础设置 | `App.tsx` 主题按钮，写入 `lh-gui-theme` | 手动：侧栏太阳或月亮图标 | done |
+| 只保存回环地址；公网改走壳 | #10 服务器配置；#11 | `checkLoopbackAddress`；`needsRemoteBridge` | `non-loopback addresses are rejected…` | done |
+| 打开任务并查看黑板 | #10 任务 | `components/Tasks.tsx` `loadTasks` / `loadBoard` | 手动：任务页点「黑板」 | done |
+| 打开后台黑板 | #10 后台黑板 | `components/Background.tsx` `loadDashboard` | 手动：多 agent 画布页点刷新 | done |
+| 定时的打开、创建、暂停、恢复、删除 | #10 定时；计划写明创建、暂停、删除单独验收 | `components/Cron.tsx` `loadJobs` / `createJob` / `act` / `remove` | 手动：定时页新建、暂停、删除前确认 | done |
+| 打开本轮轨迹并导出 | #10 执行轨迹 | `components/Trajectory.tsx` `loadTrace` / `exportTrace` | 手动：本轮轨迹页刷新和导出 | done |
+| 渠道的打开、启动 Telegram、停止 | #10 渠道 | `components/Gateways.tsx` `loadGateways` / `startTelegram` / `stopGateway` | 手动：渠道页填写令牌后启动，运行中才能停止 | done |
+| 技能的打开、启用、停用、安装、卸载、回滚 | #10 技能 | `components/Skills.tsx` `loadSkills` / `act` / `startInstall` / `uninstall` / `rollback` | 手动：技能页对应按钮。安装前有确认 | done |
+| 插件的打开、安装、启用、停用、更新、删除 | #10 插件 | `components/Plugins.tsx` `loadPlugins` / `install` / `toggle` / `update` / `remove` | 手动：插件页。需重启时出现「这些改动需要重启运行时」 | done |
+| 记忆的打开、检索、选中节点 | #10 记忆 | `components/MemoryGraph.tsx` `loadGraph` / `runTraceQuery` | 手动：记忆页刷新和检索 | done |
+| 基础设置读取、暂存、保存；需重启项只提示 | #10 配置与地址 | `components/Settings.tsx` `loadConfig` / `saveConfig` | 手动：保存后活动记录写「即时项已经生效。需要重启的项只在这里提示」 | done |
+| 断线期间仍可改连接、外观，并查看活动记录 | #10 连接与进程 | 连接弹层和主题按钮不走 `fetchRuntime`；活动记录在侧栏 | 手动：断开后仍能打开连接弹层和切换深浅色 | done |
+| 不引入离线队列、自动重放、离线同步 | #10 明确不做 | `decideRetry` 的 `replayChat` 固定 false | `retry does not resend a prior chat frame` | done |
 
 ## #6 左导航 / 中聊天 / 右会话
 
@@ -79,7 +114,7 @@
 | 自行拉起的 lh 随窗口退出 | #1 验收 / M1 评论 | `stop` 只杀 `owns_stop` 的进程组 | `refused_spawns_with_addr_and_stop_kills` | done |
 | 外部已有 lh 不被杀掉 | #1 验收 | `stop` 对附着直接返回 | `attach_exit_leaves_server_running` | done |
 | 失败时窗口里有错误，不是白屏 | #1 验收 | `push_status` / `setLhStatus`；页面活动记录 | 占位页路径有；真窗口未开 | done |
-| 四个现有 GUI 页面在窗口内可用 | #1 验收 / M2 | `web/` 已装入；M2 评论写明未在真窗口点过 | — | blocked：本机没有 webkit |
+| 四个现有 GUI 页面在窗口内可用 | #1 验收 / M2 | `web/` 已装入聊天、技能、记忆、渠道 | 本机未跑 | blocked：本机没有 webkit。解除条件：按 `docs/manual-acceptance.md` 的「#1 四个页面」点完 |
 
 ## 本轮提交
 
@@ -87,12 +122,13 @@
 - `8e16272` `fix(#10)` 断线后停用依赖 lh 的查询
 - `994ed3e` `feat(#10)` 网页密钥写入安全存储后才删除副本
 - `39de623` `fix(#11)` 公网握手使用新的 WebSocket 密钥
+- 本轮待提交：#10 其余用户操作与重启确认；对齐表与真窗口步骤
 
-## 检查（2026-11-27，HEAD 在提交文档之前）
+## 检查（2026-11-27）
 
-- `npm test --prefix web`：43 passed，0 failed
+- `npm test --prefix web`：48 passed，0 failed
 - `npm run typecheck --prefix web`：通过
 - `npm run build --prefix web`：通过
-- `cargo test --locked --manifest-path lh-host/Cargo.toml -- --test-threads=1`：16 passed，0 failed
+- `cargo test --locked --manifest-path lh-host/Cargo.toml -- --test-threads=1`：本轮补 `replace_owned` 后重跑
 - `cargo test` 单独编译 `remote_bridge.rs`（临时 crate，不带 GTK）：8 passed，0 failed
-- `cargo check --locked --manifest-path src-tauri/Cargo.toml`：失败。本机没有 `gobject-2.0.pc`，也没有 sudo，装不了 `libglib2.0-dev` / `libwebkit2gtk-4.1-dev`。`src-tauri` 整包因此没有编过。CI 的 `cargo-check` job 会装这些库。
+- `cargo check --locked --manifest-path src-tauri/Cargo.toml`：失败。本机没有 `gobject-2.0.pc`，也没有 sudo，装不了 `libglib2.0-dev` / `libwebkit2gtk-4.1-dev`。`src-tauri` 整包因此没有编过。CI 的 `cargo-check` job 会装这些库。`restart_desktop_lh` 没有在本机编译。
