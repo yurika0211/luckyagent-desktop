@@ -628,11 +628,29 @@ fn write_upgrade(
         Some((name, value)) => format!("{name}: {value}\r\n"),
         None => String::new(),
     };
+    let key = fresh_websocket_key();
     let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{header}\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n{header}\r\n"
     );
     stream.write_all(req.as_bytes())?;
     Ok(())
+}
+
+/// 16 random bytes, base64. The RFC sample key is only for the accept test.
+fn fresh_websocket_key() -> String {
+    let mut bytes = [0u8; 16];
+    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+        use std::io::Read;
+        if file.read_exact(&mut bytes).is_ok() {
+            return base64_encode(&bytes);
+        }
+    }
+    let ticks = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|tick| tick.as_nanos())
+        .unwrap_or(0);
+    bytes[..8].copy_from_slice(&ticks.to_le_bytes());
+    base64_encode(&bytes)
 }
 
 fn tls_handshake(stream: TcpStream, host: &str) -> std::io::Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>> {
@@ -772,5 +790,13 @@ mod tests {
     fn accept_matches_the_rfc_sample() {
         let head = "GET /api/v1/ws HTTP/1.1\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
         assert_eq!(websocket_accept(head), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    }
+
+    #[test]
+    fn a_fresh_key_is_16_bytes_and_not_the_rfc_sample() {
+        let key = fresh_websocket_key();
+        assert_eq!(key.len(), 24);
+        assert_ne!(key, "dGhlIHNhbXBsZSBub25jZQ==");
+        assert!(key.ends_with('='));
     }
 }
