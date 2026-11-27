@@ -5,6 +5,9 @@ use std::sync::Mutex;
 
 use lh_host::secret_store::{SecretStore, SessionSecret};
 use lh_host::{try_lock_instance, InstanceLock, LaunchClaim, ProcessEnv, Session, SessionKind};
+use luckyagent_desktop::remote_bridge;
+use luckyagent_desktop::remote_bridge::BridgeSlot;
+use serde::Deserialize;
 use tauri::{Manager, RunEvent, WebviewWindow};
 
 struct StatusText {
@@ -20,6 +23,8 @@ struct HostState {
     api_key: Mutex<Option<String>>,
     /// Live lock. Dropped on exit, including a crash of this process.
     instance: Mutex<Option<InstanceLock>>,
+    /// Loopback socket that adds X-API-Key when the page targets a remote lh.
+    bridge: BridgeSlot,
 }
 
 fn main() {
@@ -29,6 +34,7 @@ fn main() {
         api_base: Mutex::new(None),
         api_key: Mutex::new(None),
         instance: Mutex::new(None),
+        bridge: Mutex::new(None),
     };
     tauri::Builder::default()
         .manage(host)
@@ -36,10 +42,17 @@ fn main() {
             let Some(window) = webview.app_handle().get_webview_window(webview.label()) else {
                 return;
             };
-            if payload.event() == tauri::webview::PageLoadEvent::Started {
-                inject_bridge(&window);
-            }
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                // The web bundle reads window.luckyDesktop on first paint.
+                // Started runs before that script, so the bridge has to land
+                // on Finished and the page has to read it again.
+                inject_bridge(&window);
+                let _ = window.eval("window.dispatchEvent(new Event('lucky-desktop-ready'))");
+                let win = window.clone();
+                let _ = window.eval_with_callback(
+                    "(function(){ return JSON.stringify({ base: localStorage.getItem('lh-gui-api-base') || '', apiKey: localStorage.getItem('lh-gui-api-key') || '' }); })()",
+                    move |raw| open_remote_from_page(&win, &raw),
+                );
                 replay_status(&window);
             }
         })
@@ -145,6 +158,49 @@ fn replay_status<R: tauri::Runtime>(window: &WebviewWindow<R>) {
         return;
     };
     eval_status(window, &status.message, &status.log);
+}
+
+#[derive(Deserialize)]
+struct RemoteTarget {
+    base: String,
+    #[serde(default)]
+    api_key: String,
+    #[serde(default, rename = "apiKey")]
+    api_key_camel: String,
+}
+
+impl RemoteTarget {
+    fn api_key_field(&self) -> &str {
+        if !self.api_key.is_empty() {
+            &self.api_key
+        } else {
+            &self.api_key_camel
+        }
+    }
+}
+
+fn open_remote_from_page<R: tauri::Runtime>(window: &WebviewWindow<R>, raw: &str) {
+    let text = raw.trim();
+    let text = if text.starts_with('"') {
+        serde_json::from_str::<String>(text).unwrap_or_else(|_| text.to_string())
+    } else {
+        text.to_string()
+    };
+    let Ok(value) = serde_json::from_str::<RemoteTarget>(&text) else {
+        return;
+    };
+    if !remote_bridge::needs_bridge(&value.base) || value.api_key_field().is_empty() {
+        return;
+    }
+    let Ok(opened) = remote_bridge::start(&value.base, value.api_key_field()) else {
+        return;
+    };
+    let Some(state) = window.try_state::<HostState>() else {
+        return;
+    };
+    if let Ok(mut slot) = state.bridge.lock() {
+        *slot = Some(opened);
+    };
 }
 
 fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {

@@ -4,6 +4,8 @@ import {
   applySnapshotRefresh,
   beginRetry,
   checkLoopbackAddress,
+  checkServiceAddress,
+  needsRemoteBridge,
   classifyFailure,
   decideRetry,
   onDisconnect,
@@ -93,4 +95,9 @@ test('non-loopback addresses are rejected and loopback with a port is kept', () 
   assert.equal(checkLoopbackAddress('localhost:9090').ok, true);
   assert.equal(checkLoopbackAddress('http://[::1]:9090').ok, true);
   assert.equal(checkLoopbackAddress('http://127.0.0.1:9090/extra').ok, false);
+  assert.equal(checkServiceAddress('https://gf.shiokou.asia').ok, true);
+  assert.equal(checkServiceAddress('gf.shiokou.asia').host, 'gf.shiokou.asia');
+  assert.equal(needsRemoteBridge('https://gf.shiokou.asia'), true);
+  assert.equal(needsRemoteBridge('http://127.0.0.1:9090'), false);
+  assert.equal(checkServiceAddress('https://gf.shiokou.asia/extra').ok, false);
 });

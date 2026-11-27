@@ -89,6 +89,46 @@ export interface LoopbackCheck {
   port: string;
 }
 
+/** Poll the local bridge until it answers, or the budget runs out. */
+export async function waitForBridge(url: string, budgetMs = 4000): Promise<boolean> {
+  const started = Date.now();
+  while (Date.now() - started < budgetMs) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return true;
+    } catch {
+      /* listener not up yet */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  return false;
+}
+
+/** True when the page must ask the shell to add X-API-Key. */
+export function needsRemoteBridge(raw: string): boolean {
+  return !checkLoopbackAddress(raw).ok && checkServiceAddress(raw).ok;
+}
+
+/** Loopback stays as-is. A public host is allowed only as an origin. */
+export function checkServiceAddress(raw: string): LoopbackCheck {
+  const text = raw.trim();
+  if (!text) return { ok: false, host: '', port: '' };
+  try {
+    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
+    const url = new URL(withScheme);
+    const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (!host || url.username || url.password || (url.pathname && url.pathname !== '/') || url.search || url.hash) {
+      return { ok: false, host, port: url.port };
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return { ok: false, host, port: url.port };
+    }
+    return { ok: true, host, port: url.port };
+  } catch {
+    return { ok: false, host: '', port: '' };
+  }
+}
+
 /** Accept only 127.0.0.1, localhost, and ::1, with an optional port. */
 export function checkLoopbackAddress(raw: string): LoopbackCheck {
   const text = raw.trim();

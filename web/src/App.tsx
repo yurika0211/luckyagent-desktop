@@ -38,7 +38,10 @@ import {
   applySnapshotRefresh,
   beginRetry,
   checkLoopbackAddress,
+  checkServiceAddress,
+  waitForBridge,
   classifyFailure,
+  needsRemoteBridge,
   decideRetry,
   onDisconnect,
 } from './connectionPolicy';
@@ -652,6 +655,7 @@ export function App() {
   });
   const [view, setView] = useState<WorkspaceView>('chat');
   const [apiBase, setApiBase] = useState(() => preferredApiBase());
+  const [remoteHttpBase, setRemoteHttpBase] = useState('');
   const [session, setSession] = useState(() => readStored(SESSION_STORAGE_KEY) || DEFAULT_SESSION);
   const [apiKey, setApiKey] = useState(() => readStored(API_KEY_STORAGE_KEY));
   const apiBaseTouchedRef = useRef(Boolean(readStored(API_BASE_STORAGE_KEY)));
@@ -860,6 +864,9 @@ export function App() {
       throw new Error('lh disabled while disconnected');
     }
     const next = mergeRuntimeInit(init, activeApiKey());
+    if (remoteHttpBase) {
+      return fetch(`${remoteHttpBase.replace(/\/+$/, '')}/api${path.startsWith('/') ? path : `/${path}`}`, next);
+    }
     const proxyPath = runtimeProxyPath(path);
     try {
       const response = await fetch(proxyPath, next);
@@ -1230,23 +1237,45 @@ export function App() {
     });
   }
 
-  function connect(sessionID = session) {
+  async function connect(sessionID = session) {
     const target = sessionID.trim() || DEFAULT_SESSION;
-    const address = checkLoopbackAddress(effectiveBase);
+    const address = checkServiceAddress(effectiveBase);
     if (!address.ok) {
       noteFailure(undefined, undefined, true);
-      pushActivity('error', '服务地址无效', '只接受 127.0.0.1、localhost 或 ::1');
+      pushActivity('error', '服务地址无效', effectiveBase);
       return;
     }
     userDisconnectedRef.current = false;
     const generation = connectionGenRef.current + 1;
     connectionGenRef.current = generation;
+    let socketBase = effectiveBase;
+    if (needsRemoteBridge(effectiveBase)) {
+      if (!desktopBridge()) {
+        noteFailure(undefined, undefined, true);
+        pushActivity('error', '网络异常', '公网地址要在桌面窗口里连接，浏览器带不上密钥');
+        return;
+      }
+      socketBase = 'ws://127.0.0.1:19091';
+      setRemoteHttpBase('http://127.0.0.1:19091');
+      const up = await waitForBridge('http://127.0.0.1:19091/api/v1/health/live');
+      if (!up) {
+        noteFailure(undefined, undefined, true);
+        pushActivity('error', '网络异常', '到公网的转发还没听');
+        return;
+      }
+    } else if (!checkLoopbackAddress(effectiveBase).ok) {
+      noteFailure(undefined, undefined, true);
+      pushActivity('error', '服务地址无效', '只接受 127.0.0.1、localhost 或 ::1');
+      return;
+    } else {
+      setRemoteHttpBase('');
+    }
     let wsUrl: URL;
     try {
-      wsUrl = new URL(effectiveBase);
+      wsUrl = new URL(socketBase);
     } catch {
       noteFailure(undefined, undefined, true);
-      pushActivity('error', '服务地址无效', effectiveBase);
+      pushActivity('error', '服务地址无效', socketBase);
       return;
     }
     wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
