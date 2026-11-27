@@ -51,13 +51,13 @@
 | 两份密钥冲突时暂停，只能保留现有或改用旧网页密钥；未解决时只用安全存储 | #10 配置与密钥 | `planKeyMigration` / `keyInUse` / `chooseKeyConflict` | `a conflict uses only the stored key until the user chooses` | done |
 | 选择只展示脱敏；日志不得出现密钥 | #10 配置与密钥 | `redactKey` | `redaction never returns the secret` | done |
 | 独立浏览器保持原行为 | #10 配置与密钥 | `migrateDesktopKey` 在没有 `window.luckyDesktop` 时直接返回 | 手动：浏览器里没有 `luckyDesktop`，`lh-gui-api-key` 留在 localStorage | done |
-| 11 个目的地拆到用户操作的对照矩阵 | #10 第一份交付物 | `docs/issue-10-matrix.md` 第 1–52 行，同一张表，七列齐全 | 该表「验收条件」列 | done。假设，待用户确认：矩阵按这张表算拆完 |
+| 11 个目的地拆到用户操作的对照矩阵 | #10 第一份交付物 | `docs/issue-10-matrix.md` 矩阵 #1–#52，同一张表，七列齐全 | 该表「验收条件」列 | done。假设，待用户确认：矩阵按这张表算拆完 |
 | 只有 Linux 真机验收通过的操作计入最终对齐 | #10 验收 | 代码路径已有。真窗口步骤在 `docs/manual-acceptance.md` | 本机未跑 | blocked：本机没有 webkit。解除条件：装好 `libwebkit2gtk-4.1-0` 后按 `docs/manual-acceptance.md` 点完 |
 | Linux 安全存储具体实现 | #10 未决 | `lh-host/src/secret_store.rs` `SessionSecret`，会话总线 Secret Service | `write_and_read_back_keeps_the_secret_only_when_it_matches` | done。假设，待用户确认：就用这一份，不再换实现 |
-| 聊天进行中重启前明示中断风险；附着实例只提示用户自行重启 | #10 连接与进程 | 矩阵第 51–52 行。`surfaceOps.ts` `restartPrompt`；`lh-host` `replace_owned` | `replace_owned_timeout_stops_only_the_new_child`；`replace_owned_early_exit_keeps_the_original` | done |
+| 聊天进行中重启前明示中断风险；附着实例只提示用户自行重启 | #10 连接与进程 | 矩阵 #51 重启、#52 自行重启。`surfaceOps.ts` `restartPrompt`；`lh-host` `replace_owned` | `replace_owned_timeout_stops_only_the_new_child`；`replace_owned_early_exit_keeps_the_original` | done |
 | 断线时依赖 lh 的请求直接拒绝 | #10 连接与进程 | `runtimeAuth.ts` `fetchRuntimeRequest`；`App.tsx` `fetchRuntime` | `fetchRuntime rejects while lh is disabled and does not call fetch` | done |
-| 11 个目的地的用户操作 | #10 第一份交付物 | 矩阵第 1–50 行 | 矩阵「验收条件」列 | done |
-| 语音输入 | 矩阵第 15 行 | `surfaceOps.ts` `voiceInputAvailable` 固定 false | `voice input stays unavailable on the desktop page` | blocked：桌面页没有安卓录音器。解除条件是另开平台能力。步骤在 `docs/manual-acceptance.md` |
+| 11 个目的地的用户操作 | #10 第一份交付物 | 矩阵 #1–#50 | 矩阵「验收条件」列 | done |
+| 语音输入 | 矩阵 #15 语音输入 | `surfaceOps.ts` `voiceInputAvailable` 固定 false | `voice input stays unavailable on the desktop page` | blocked：桌面页没有安卓录音器。解除条件是另开平台能力。步骤在 `docs/manual-acceptance.md` |
 
 ## #6 左导航 / 中聊天 / 右会话
 
@@ -92,7 +92,9 @@
 - `39de623` `fix(#11)` 公网握手使用新的 WebSocket 密钥
 - `8222fe1` `feat(#10)` 其余用户操作与重启确认
 - `c59a7c7` `docs(#10)` 对齐表与真窗口步骤
-- 本轮待提交：替换失败只停新进程；矩阵收成一张七列表
+- `a6ffd03` `fix(#10)` 替换失败只停新进程
+- `bb52c0a` `docs(#10)` 矩阵收成一张七列表
+- 本轮待提交：矩阵引用改用 `#` 编号
 
 ## 检查（2026-11-27）
 

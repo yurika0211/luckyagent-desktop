@@ -2,11 +2,11 @@
 
 实现完整度和验证证据分开。本机没有跑过图形窗口，所以下面没有一行计入最终功能对齐。
 
-列按 #10 原文：安卓位置、接口、网页、桌面、缺失原因、目标仓库、验收条件。行号从 1 起，对齐表引用「矩阵第 N 行」。
+列按 #10 原文：安卓位置、接口、网页、桌面、缺失原因、目标仓库、验收条件。第一列 `#` 是编号，从 1 起。对齐表写「矩阵 #N」，不按文件行号。
 
 假设，待用户确认：这些操作按安卓现有接口补齐，不新做协议。创建、暂停、删除、查看结果各自一行。
 
-| 行 | 目的地 | 用户操作 | 安卓位置 | 接口 | 网页 | 桌面 | 缺失原因 | 目标仓库 | 验收条件 |
+| # | 目的地 | 用户操作 | 安卓位置 | 接口 | 网页 | 桌面 | 缺失原因 | 目标仓库 | 验收条件 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 聊天 | 输入一句纯文字并发送 | `ChatScreen.kt` `sendComposer` | `GET /api/v1/ws` 后 `type=chat` | `App.tsx` `sendMessage` 走 `buildChatOutboundFrame`，带 `id`，`max_iterations` 为 0 | 壳不发送，只注入 `apiBase` | 无真窗口点击 | `luckyagent-desktop/web` | 网页单测 `plain text frame carries the input…`。真窗口：发出后活动里出现套接字帧 |
 | 2 | 聊天 | 掉线后手动重试，不重发上一句 | `AppViewModel.kt` `enqueueOutboundMessage` | 无重放接口 | `onDisconnect` 留草稿，`decideRetry` 只探测 | 壳的 `stop` 只停自己拉起的进程 | 无真窗口点击 | `web` + `lh-host` | `retry does not resend a prior chat frame`。真窗口：重试后输入框原句仍在 |
