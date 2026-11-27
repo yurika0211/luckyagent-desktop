@@ -4,8 +4,13 @@ import {
   applySnapshotRefresh,
   beginRetry,
   checkLoopbackAddress,
+  authHeader,
   checkServiceAddress,
+  connectionForHost,
+  deriveWsUrl,
+  isAuthFailure,
   needsRemoteBridge,
+  reconnectDelayMs,
   classifyFailure,
   decideRetry,
   onDisconnect,
@@ -100,4 +105,44 @@ test('non-loopback addresses are rejected and loopback with a port is kept', () 
   assert.equal(needsRemoteBridge('https://gf.shiokou.asia'), true);
   assert.equal(needsRemoteBridge('http://127.0.0.1:9090'), false);
   assert.equal(checkServiceAddress('https://gf.shiokou.asia/extra').ok, false);
+});
+
+test('auth header trims, skips an empty key, and picks Bearer or X-API-Key', () => {
+  assert.equal(authHeader('  ', true), null);
+  assert.equal(authHeader('', false), null);
+  assert.deepEqual(authHeader('  desk-key  ', true), { name: 'Authorization', value: 'Bearer desk-key' });
+  assert.deepEqual(authHeader(' desk-key ', false), { name: 'X-API-Key', value: 'desk-key' });
+});
+
+test('ws url follows the android scheme map and an override wins', () => {
+  assert.equal(deriveWsUrl('https://gf.example', ''), 'wss://gf.example/api/v1/ws');
+  assert.equal(deriveWsUrl('http://127.0.0.1:9090/', ''), 'ws://127.0.0.1:9090/api/v1/ws');
+  assert.equal(deriveWsUrl('gf.example', ''), 'wss://gf.example/api/v1/ws');
+  assert.equal(deriveWsUrl('https://gf.example', 'wss://other.example/socket'), 'wss://other.example/socket');
+});
+
+test('a host change drops a copied key and keeps a newly typed one', () => {
+  const previous = { apiBase: 'https://old.example', apiKey: 'old-key', useBearer: true, wsUrl: '' };
+  const copied = connectionForHost(previous, { ...previous, apiBase: 'https://new.example' });
+  assert.equal(copied.apiKey, '');
+  const typed = connectionForHost(previous, {
+    apiBase: 'https://new.example',
+    apiKey: 'new-key',
+    useBearer: false,
+    wsUrl: 'wss://new.example/ws',
+  });
+  assert.equal(typed.apiKey, 'new-key');
+  assert.equal(typed.useBearer, false);
+  const same = connectionForHost(previous, { ...previous, apiKey: ' kept ' });
+  assert.equal(same.apiKey, 'kept');
+});
+
+test('reconnect delay matches android and auth status is not a transport error', () => {
+  assert.equal(reconnectDelayMs(1), 500);
+  assert.equal(reconnectDelayMs(2), 1000);
+  assert.equal(reconnectDelayMs(40), 10_000);
+  assert.equal(isAuthFailure(401), true);
+  assert.equal(isAuthFailure(403), true);
+  assert.equal(isAuthFailure(undefined), false);
+  assert.equal(isAuthFailure(500), false);
 });

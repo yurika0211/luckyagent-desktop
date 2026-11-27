@@ -89,6 +89,74 @@ export interface LoopbackCheck {
   port: string;
 }
 
+/** One connection's address, key, header choice, and optional socket URL. */
+export interface ClientConnection {
+  apiBase: string;
+  apiKey: string;
+  /** Default true, matching the Android client. */
+  useBearer: boolean;
+  /** Empty means derive /api/v1/ws from apiBase. */
+  wsUrl: string;
+}
+
+export interface AuthHeader {
+  name: 'Authorization' | 'X-API-Key';
+  value: string;
+}
+
+/** Trimmed empty key sends no auth header. Otherwise Bearer or X-API-Key, never both. */
+export function authHeader(apiKey: string, useBearer: boolean): AuthHeader | null {
+  const key = apiKey.trim();
+  if (!key) return null;
+  if (useBearer) return { name: 'Authorization', value: `Bearer ${key}` };
+  return { name: 'X-API-Key', value: key };
+}
+
+/**
+ * Android LuckyAgentWsClient.openSocket: https→wss, http→ws.
+ * A non-empty wsUrl is used as-is. An empty one becomes {scheme}://host/api/v1/ws.
+ */
+export function deriveWsUrl(apiBase: string, wsUrl: string): string {
+  const override = wsUrl.trim();
+  if (override) return override;
+  const base = apiBase.trim().replace(/\/+$/, '');
+  let wsBase = '';
+  if (base.startsWith('https://')) wsBase = `wss://${base.slice('https://'.length)}`;
+  else if (base.startsWith('http://')) wsBase = `ws://${base.slice('http://'.length)}`;
+  else if (base.startsWith('wss://') || base.startsWith('ws://')) wsBase = base;
+  else if (base) wsBase = `wss://${base}`;
+  if (!wsBase) return '';
+  return `${wsBase}/api/v1/ws`;
+}
+
+/** Address, key, bearer flag, and wsUrl move together. A copied key does not follow a new host. */
+export function connectionForHost(previous: ClientConnection, next: ClientConnection): ClientConnection {
+  const prevBase = previous.apiBase.trim().replace(/\/+$/, '');
+  const nextBase = next.apiBase.trim().replace(/\/+$/, '');
+  let apiKey = next.apiKey.trim();
+  if (prevBase !== nextBase && apiKey === previous.apiKey.trim()) apiKey = '';
+  return {
+    apiBase: nextBase,
+    apiKey,
+    useBearer: next.useBearer,
+    wsUrl: next.wsUrl.trim(),
+  };
+}
+
+/** Android RECONNECT_BASE_MS 500, RECONNECT_MAX_MS 10_000, delay = min(base * attempt, max). No attempt cap. */
+export const RECONNECT_BASE_MS = 500;
+export const RECONNECT_MAX_MS = 10_000;
+
+export function reconnectDelayMs(attempt: number): number {
+  if (attempt < 1) return RECONNECT_BASE_MS;
+  return Math.min(RECONNECT_BASE_MS * attempt, RECONNECT_MAX_MS);
+}
+
+/** 401 and 403 are an auth failure. Android does not schedule a reconnect for those. */
+export function isAuthFailure(status: number | undefined): boolean {
+  return status === 401 || status === 403;
+}
+
 /** Poll the local bridge until it answers, or the budget runs out. */
 export async function waitForBridge(url: string, budgetMs = 4000): Promise<boolean> {
   const started = Date.now();

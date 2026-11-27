@@ -1,7 +1,10 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use lh_host::secret_store::{SecretStore, SessionSecret};
 use lh_host::{try_lock_instance, InstanceLock, LaunchClaim, ProcessEnv, Session, SessionKind};
@@ -23,8 +26,12 @@ struct HostState {
     api_key: Mutex<Option<String>>,
     /// Live lock. Dropped on exit, including a crash of this process.
     instance: Mutex<Option<InstanceLock>>,
-    /// Loopback socket that adds X-API-Key when the page targets a remote lh.
+    /// Loopback socket that adds the auth header when the page targets a remote lh.
     bridge: BridgeSlot,
+    /// The snapshot that opened `bridge`. A host change replaces it.
+    bridge_snapshot: Mutex<Option<remote_bridge::ClientSnapshot>>,
+    /// Stops the localStorage poll when the window closes.
+    bridge_watch: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 fn main() {
@@ -35,6 +42,8 @@ fn main() {
         api_key: Mutex::new(None),
         instance: Mutex::new(None),
         bridge: Mutex::new(None),
+        bridge_snapshot: Mutex::new(None),
+        bridge_watch: Mutex::new(None),
     };
     tauri::Builder::default()
         .manage(host)
@@ -50,9 +59,10 @@ fn main() {
                 let _ = window.eval("window.dispatchEvent(new Event('lucky-desktop-ready'))");
                 let win = window.clone();
                 let _ = window.eval_with_callback(
-                    "(function(){ return JSON.stringify({ base: localStorage.getItem('lh-gui-api-base') || '', apiKey: localStorage.getItem('lh-gui-api-key') || '' }); })()",
+                    REMOTE_SNAPSHOT_JS,
                     move |raw| open_remote_from_page(&win, &raw),
                 );
+                watch_remote_snapshot(&window);
                 replay_status(&window);
             }
         })
@@ -110,6 +120,11 @@ fn main() {
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
                 if let Some(state) = app.try_state::<HostState>() {
+                    if let Ok(slot) = state.bridge_watch.lock() {
+                        if let Some(stop) = slot.as_ref() {
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                    }
                     if let Ok(mut slot) = state.session.lock() {
                         if let Some(session) = slot.as_mut() {
                             lh_host::stop(session);
@@ -167,14 +182,59 @@ struct RemoteTarget {
     api_key: String,
     #[serde(default, rename = "apiKey")]
     api_key_camel: String,
+    #[serde(default = "default_bearer", rename = "useBearer")]
+    use_bearer: bool,
+    #[serde(default, rename = "wsUrl")]
+    ws_url: String,
+}
+
+fn default_bearer() -> bool {
+    true
+}
+
+const REMOTE_SNAPSHOT_JS: &str = "(function(){ return JSON.stringify({ base: localStorage.getItem('lh-gui-api-base') || '', apiKey: localStorage.getItem('lh-gui-api-key') || '', useBearer: localStorage.getItem('lh-gui-use-bearer') !== '0', wsUrl: localStorage.getItem('lh-gui-ws-url') || '' }); })()";
+
+/// The page cannot call the shell. Re-read the same four fields until the window closes.
+fn watch_remote_snapshot<R: tauri::Runtime>(window: &WebviewWindow<R>) {
+    let Some(state) = window.try_state::<HostState>() else {
+        return;
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    if let Ok(mut slot) = state.bridge_watch.lock() {
+        if let Some(previous) = slot.replace(Arc::clone(&stop)) {
+            previous.store(true, Ordering::SeqCst);
+        }
+    }
+    drop(state);
+    let win = window.clone();
+    thread::spawn(move || {
+        while !stop.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(400));
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let target = win.clone();
+            let flag = Arc::clone(&stop);
+            let _ = win.eval_with_callback(REMOTE_SNAPSHOT_JS, move |raw| {
+                if !flag.load(Ordering::SeqCst) {
+                    open_remote_from_page(&target, &raw);
+                }
+            });
+        }
+    });
 }
 
 impl RemoteTarget {
-    fn api_key_field(&self) -> &str {
-        if !self.api_key.is_empty() {
-            &self.api_key
-        } else {
-            &self.api_key_camel
+    fn snapshot(&self) -> remote_bridge::ClientSnapshot {
+        remote_bridge::ClientSnapshot {
+            api_base: self.base.clone(),
+            api_key: if self.api_key.is_empty() {
+                self.api_key_camel.clone()
+            } else {
+                self.api_key.clone()
+            },
+            use_bearer: self.use_bearer,
+            ws_url: self.ws_url.clone(),
         }
     }
 }
@@ -189,18 +249,39 @@ fn open_remote_from_page<R: tauri::Runtime>(window: &WebviewWindow<R>, raw: &str
     let Ok(value) = serde_json::from_str::<RemoteTarget>(&text) else {
         return;
     };
-    if !remote_bridge::needs_bridge(&value.base) || value.api_key_field().is_empty() {
+    let next = value.snapshot();
+    if !remote_bridge::needs_bridge(&next.api_base) {
         return;
     }
-    let Ok(opened) = remote_bridge::start(&value.base, value.api_key_field()) else {
-        return;
-    };
     let Some(state) = window.try_state::<HostState>() else {
         return;
     };
+    let previous = state
+        .bridge_snapshot
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .unwrap_or_else(|| next.clone());
+    let opened_snapshot = remote_bridge::snapshot_for_host(&previous, &next);
+    if snapshots_match(&previous, &opened_snapshot) && state.bridge.lock().ok().and_then(|slot| slot.as_ref().map(|_| ())).is_some() {
+        return;
+    }
+    let Ok(opened) = remote_bridge::start(opened_snapshot.clone()) else {
+        return;
+    };
+    if let Ok(mut remembered) = state.bridge_snapshot.lock() {
+        *remembered = Some(opened_snapshot);
+    }
     if let Ok(mut slot) = state.bridge.lock() {
         *slot = Some(opened);
     };
+}
+
+fn snapshots_match(left: &remote_bridge::ClientSnapshot, right: &remote_bridge::ClientSnapshot) -> bool {
+    left.api_base == right.api_base
+        && left.api_key == right.api_key
+        && left.use_bearer == right.use_bearer
+        && left.ws_url == right.ws_url
 }
 
 fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {

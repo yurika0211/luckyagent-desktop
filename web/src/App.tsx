@@ -39,6 +39,10 @@ import {
   beginRetry,
   checkLoopbackAddress,
   checkServiceAddress,
+  connectionForHost,
+  deriveWsUrl,
+  isAuthFailure,
+  reconnectDelayMs,
   waitForBridge,
   classifyFailure,
   needsRemoteBridge,
@@ -99,6 +103,8 @@ const DEFAULT_SESSION = 'dashboard-main';
 const API_BASE_STORAGE_KEY = 'lh-gui-api-base';
 const SESSION_STORAGE_KEY = 'lh-gui-session';
 const API_KEY_STORAGE_KEY = 'lh-gui-api-key';
+const USE_BEARER_STORAGE_KEY = 'lh-gui-use-bearer';
+const WS_URL_STORAGE_KEY = 'lh-gui-ws-url';
 const MAX_MESSAGES = 500;
 const MAX_ACTIVITY = 48;
 const HISTORY_PAGE = 60;
@@ -658,6 +664,11 @@ export function App() {
   const [remoteHttpBase, setRemoteHttpBase] = useState('');
   const [session, setSession] = useState(() => readStored(SESSION_STORAGE_KEY) || DEFAULT_SESSION);
   const [apiKey, setApiKey] = useState(() => readStored(API_KEY_STORAGE_KEY));
+  const [useBearer, setUseBearer] = useState(() => readStored(USE_BEARER_STORAGE_KEY) !== '0');
+  const [wsUrlOverride, setWsUrlOverride] = useState(() => readStored(WS_URL_STORAGE_KEY));
+  const reconnectAttemptRef = useRef(0);
+  const reconnectTimerRef = useRef(0);
+  const appliedConnectionRef = useRef({ apiBase: '', apiKey: '', useBearer: true, wsUrl: '' });
   const apiBaseTouchedRef = useRef(Boolean(readStored(API_BASE_STORAGE_KEY)));
   const userDisconnectedRef = useRef(false);
   const socketSessionRef = useRef('');
@@ -1246,9 +1257,27 @@ export function App() {
       return;
     }
     userDisconnectedRef.current = false;
+    if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+    writeStored(API_BASE_STORAGE_KEY, effectiveBase);
+    writeStored(API_KEY_STORAGE_KEY, apiKey);
+    writeStored(USE_BEARER_STORAGE_KEY, useBearer ? '1' : '0');
+    writeStored(WS_URL_STORAGE_KEY, wsUrlOverride);
+    const previous = appliedConnectionRef.current;
+    const nextConnection = connectionForHost(previous, {
+      apiBase: effectiveBase,
+      apiKey,
+      useBearer,
+      wsUrl: wsUrlOverride,
+    });
+    appliedConnectionRef.current = nextConnection;
+    if (nextConnection.apiKey !== apiKey.trim()) {
+      setApiKey(nextConnection.apiKey);
+      writeStored(API_KEY_STORAGE_KEY, nextConnection.apiKey);
+    }
     const generation = connectionGenRef.current + 1;
     connectionGenRef.current = generation;
     let socketBase = effectiveBase;
+    const derived = deriveWsUrl(nextConnection.apiBase, nextConnection.wsUrl);
     if (needsRemoteBridge(effectiveBase)) {
       if (!desktopBridge()) {
         noteFailure(undefined, undefined, true);
@@ -1278,8 +1307,19 @@ export function App() {
       pushActivity('error', '服务地址无效', socketBase);
       return;
     }
-    wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-    wsUrl.pathname = '/api/v1/ws';
+    if (!needsRemoteBridge(effectiveBase) && derived) {
+      try {
+        const derivedUrl = new URL(derived);
+        wsUrl.protocol = derivedUrl.protocol;
+        wsUrl.pathname = derivedUrl.pathname || '/api/v1/ws';
+      } catch {
+        wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+        wsUrl.pathname = '/api/v1/ws';
+      }
+    } else {
+      wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl.pathname = '/api/v1/ws';
+    }
     wsUrl.search = new URLSearchParams({ session: target }).toString();
 
     if (wsRef.current) wsRef.current.close();
@@ -1291,6 +1331,7 @@ export function App() {
 
     socket.addEventListener('open', () => {
       if (wsRef.current !== socket || connectionGenRef.current !== generation) return;
+      reconnectAttemptRef.current = 0;
       setConnected(true);
       setStaleSnapshot(false);
       setLhDisabled(false);
@@ -1318,16 +1359,32 @@ export function App() {
       });
       setConnected(view.connected);
       setStaleSnapshot(view.stale);
-      setLhDisabled(view.lhDisabled);
+      setLhDisabled(false);
       setSocketState('idle');
       if (streamRef.current) streamRef.current.scrollTop = view.scrollTop;
       pushFeed('disconnected');
+      if (userDisconnectedRef.current) return;
+      if (!needsRemoteBridge(effectiveBase)) return;
+      void (async () => {
+        const status = await probeBridgeAuth();
+        if (connectionGenRef.current !== generation || userDisconnectedRef.current) return;
+        if (isAuthFailure(status)) {
+          if (status === 401) noteFailure(401, 'authentication_required');
+          else noteFailure(403, 'access_denied');
+          return;
+        }
+        const attempt = reconnectAttemptRef.current + 1;
+        reconnectAttemptRef.current = attempt;
+        noteFailure(undefined, undefined, true);
+        reconnectTimerRef.current = window.setTimeout(() => {
+          if (userDisconnectedRef.current || connectionGenRef.current !== generation) return;
+          void connect(target);
+        }, reconnectDelayMs(attempt));
+      })();
     });
 
     socket.addEventListener('error', () => {
       if (connectionGenRef.current !== generation) return;
-      noteFailure(undefined, undefined, true);
-      pushActivity('error', '网络异常', wsUrl.toString());
       pushFeed('socket error');
     });
 
@@ -1375,7 +1432,17 @@ export function App() {
     retryingRef.current = false;
   }
 
+  async function probeBridgeAuth(): Promise<number | undefined> {
+    try {
+      const response = await fetch('http://127.0.0.1:19091/api/v1/sessions');
+      return response.status;
+    } catch {
+      return undefined;
+    }
+  }
+
   function disconnect(log = true) {
+    if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
@@ -2189,6 +2256,30 @@ export function App() {
                     writeStored(API_KEY_STORAGE_KEY, event.target.value);
                   }}
                 />
+              </label>
+              <label className="field">
+                <span>WebSocket URL（可选）</span>
+                <input
+                  value={wsUrlOverride}
+                  placeholder="留空则按服务地址推导"
+                  spellCheck={false}
+                  onChange={(event) => {
+                    setWsUrlOverride(event.target.value);
+                    writeStored(WS_URL_STORAGE_KEY, event.target.value);
+                  }}
+                />
+              </label>
+              <label className="field">
+                <span>按 Bearer 发送</span>
+                <input
+                  type="checkbox"
+                  checked={useBearer}
+                  onChange={(event) => {
+                    setUseBearer(event.target.checked);
+                    writeStored(USE_BEARER_STORAGE_KEY, event.target.checked ? '1' : '0');
+                  }}
+                />
+                <span className="muted">关闭则用 X-API-Key</span>
               </label>
               <div className="popover-actions">
                 <button className="ghost" type="button" onClick={() => void loadSessionHistory()}>读取历史</button>
