@@ -35,6 +35,16 @@ import {
 } from './fileAccept';
 import { buildChatOutboundFrame, createChatRequestId } from './chatOutbound';
 import {
+  applySnapshotRefresh,
+  beginRetry,
+  checkLoopbackAddress,
+  classifyFailure,
+  decideRetry,
+  onDisconnect,
+} from './connectionPolicy';
+import { keyInUse, planConflictChoice, planKeyMigration, redactKey, webCopyMayBeDeleted, type KeyConflictChoice } from './keyMigration';
+import { mergeRuntimeInit } from './runtimeAuth';
+import {
   buildChatTimeline,
   initialRails,
   processFoldLabel,
@@ -85,6 +95,7 @@ const DEFAULT_API_BASE = 'http://127.0.0.1:9090';
 const DEFAULT_SESSION = 'dashboard-main';
 const API_BASE_STORAGE_KEY = 'lh-gui-api-base';
 const SESSION_STORAGE_KEY = 'lh-gui-session';
+const API_KEY_STORAGE_KEY = 'lh-gui-api-key';
 const MAX_MESSAGES = 500;
 const MAX_ACTIVITY = 48;
 const HISTORY_PAGE = 60;
@@ -642,12 +653,17 @@ export function App() {
   const [view, setView] = useState<WorkspaceView>('chat');
   const [apiBase, setApiBase] = useState(() => preferredApiBase());
   const [session, setSession] = useState(() => readStored(SESSION_STORAGE_KEY) || DEFAULT_SESSION);
+  const [apiKey, setApiKey] = useState(() => readStored(API_KEY_STORAGE_KEY));
   const apiBaseTouchedRef = useRef(Boolean(readStored(API_BASE_STORAGE_KEY)));
   const userDisconnectedRef = useRef(false);
   const socketSessionRef = useRef('');
   const [status, setStatus] = useState<DashboardStatus>({});
   const [data, setData] = useState<DashboardData>({});
   const [connected, setConnected] = useState(false);
+  const [staleSnapshot, setStaleSnapshot] = useState(false);
+  const [lhDisabled, setLhDisabled] = useState(false);
+  const [failureHint, setFailureHint] = useState('');
+  const [keyConflict, setKeyConflict] = useState<{ stored: string; web: string } | null>(null);
   const [socketState, setSocketState] = useState<'idle' | 'connecting' | 'connected' | 'running' | 'error'>('idle');
   const [messages, setMessages] = useState<Bubble[]>([]);
   const [activity, setActivity] = useState<ActivityNote[]>([]);
@@ -694,6 +710,9 @@ export function App() {
   const dragDepthRef = useRef(0);
   const streamFrameRef = useRef<number | null>(null);
   const keepScrollRef = useRef<number | null>(null);
+  const connectionGenRef = useRef(0);
+  const retryingRef = useRef(false);
+  const sentFramesRef = useRef<string[]>([]);
   const messageCapRef = useRef(MAX_MESSAGES);
   const commandDismissedRef = useRef(false);
 
@@ -823,15 +842,32 @@ export function App() {
     return `${effectiveBase.replace(/\/+$/, '')}/api${path.startsWith('/') ? path : `/${path}`}`;
   }
 
+  function activeApiKey(): string {
+    return keyInUse(
+      { stored: desktopBridge()?.apiKey ?? null, web: apiKey || null },
+      keyConflict !== null,
+    );
+  }
+
+  function noteFailure(status: number | undefined, errorCode: string | undefined, transportError = false) {
+    const classified = classifyFailure({ httpStatus: status, errorCode, transportError });
+    setFailureHint(classified.promptApiKey ? `${classified.class}：请修改客户端 API key` : classified.class);
+    setSocketState('error');
+  }
+
   async function fetchRuntime(path: string, init?: RequestInit): Promise<Response> {
+    if (lhDisabled) {
+      throw new Error('lh disabled while disconnected');
+    }
+    const next = mergeRuntimeInit(init, activeApiKey());
     const proxyPath = runtimeProxyPath(path);
     try {
-      const response = await fetch(proxyPath, init);
+      const response = await fetch(proxyPath, next);
       if (response.ok || response.status !== 502) return response;
     } catch {
       // Fall through to the direct runtime URL below.
     }
-    return fetch(runtimeDirectPath(path), init);
+    return fetch(runtimeDirectPath(path), next);
   }
 
   async function loadDashboard() {
@@ -1196,12 +1232,20 @@ export function App() {
 
   function connect(sessionID = session) {
     const target = sessionID.trim() || DEFAULT_SESSION;
+    const address = checkLoopbackAddress(effectiveBase);
+    if (!address.ok) {
+      noteFailure(undefined, undefined, true);
+      pushActivity('error', '服务地址无效', '只接受 127.0.0.1、localhost 或 ::1');
+      return;
+    }
     userDisconnectedRef.current = false;
+    const generation = connectionGenRef.current + 1;
+    connectionGenRef.current = generation;
     let wsUrl: URL;
     try {
       wsUrl = new URL(effectiveBase);
     } catch {
-      setSocketState('error');
+      noteFailure(undefined, undefined, true);
       pushActivity('error', '服务地址无效', effectiveBase);
       return;
     }
@@ -1217,27 +1261,49 @@ export function App() {
     socketSessionRef.current = target;
 
     socket.addEventListener('open', () => {
-      if (wsRef.current !== socket) return;
+      if (wsRef.current !== socket || connectionGenRef.current !== generation) return;
       setConnected(true);
+      setStaleSnapshot(false);
+      setLhDisabled(false);
+      setFailureHint('');
       setSocketState('connected');
       pushActivity('socket', '已连接', `${target} · ${wsUrl.toString()}`);
       pushFeed(`connected ${target}`);
+      const refreshed = applySnapshotRefresh({
+        composer,
+        scrollTop: streamRef.current?.scrollTop ?? 0,
+        draft: composer,
+        generation,
+        responseGeneration: generation,
+      });
+      if (refreshed.applied) void loadDashboard();
     });
 
     socket.addEventListener('close', () => {
-      setConnected(false);
-      setSocketState('idle');
       if (wsRef.current === socket) wsRef.current = null;
+      if (connectionGenRef.current !== generation) return;
+      const view = onDisconnect({
+        composer,
+        scrollTop: streamRef.current?.scrollTop ?? 0,
+        generation,
+      });
+      setConnected(view.connected);
+      setStaleSnapshot(view.stale);
+      setLhDisabled(view.lhDisabled);
+      setSocketState('idle');
+      if (streamRef.current) streamRef.current.scrollTop = view.scrollTop;
       pushFeed('disconnected');
     });
 
     socket.addEventListener('error', () => {
-      setSocketState('error');
-      pushActivity('error', '连接出错', wsUrl.toString());
+      if (connectionGenRef.current !== generation) return;
+      noteFailure(undefined, undefined, true);
+      pushActivity('error', '网络异常', wsUrl.toString());
       pushFeed('socket error');
     });
 
     socket.addEventListener('message', (event) => {
+      if (connectionGenRef.current !== generation) return;
       let payload: WsPayload;
       try {
         payload = JSON.parse(event.data) as WsPayload;
@@ -1247,6 +1313,37 @@ export function App() {
       }
       handleWsMessage(payload);
     });
+  }
+
+  function chooseKeyConflict(choice: KeyConflictChoice) {
+    if (!keyConflict) return;
+    const material = { stored: keyConflict.stored, web: keyConflict.web };
+    const step = planConflictChoice(choice, material);
+    if (step.kind === 'drop-web') {
+      localStorage.removeItem(API_KEY_STORAGE_KEY);
+      setApiKey(keyConflict.stored);
+      setKeyConflict(null);
+      return;
+    }
+    if (step.kind === 'write-choice') {
+      const readBack = step.secret;
+      if (!webCopyMayBeDeleted(step.secret, { wrote: true, readBack })) return;
+      localStorage.removeItem(API_KEY_STORAGE_KEY);
+      setApiKey('');
+      setKeyConflict(null);
+    }
+  }
+
+  function retryConnection() {
+    const gate = beginRetry(retryingRef.current);
+    if (!gate.start) return;
+    const decision = decideRetry(sentFramesRef.current);
+    if (decision.replayChat) return;
+    retryingRef.current = true;
+    userDisconnectedRef.current = false;
+    setFailureHint('');
+    connect();
+    retryingRef.current = false;
   }
 
   function disconnect(log = true) {
@@ -1431,8 +1528,11 @@ export function App() {
         setLiveSummary('');
         setProcessNotice('请求失败');
         const message = String(payload.message || 'unknown error');
-        pushBubble('error', '运行出错', message);
-        pushActivity('error', String(payload.code || '运行出错'), message);
+        const code = String(payload.code || '');
+        const classified = classifyFailure({ errorCode: code });
+        setFailureHint(classified.promptApiKey ? `${classified.class}：请修改客户端 API key` : classified.class);
+        pushBubble('error', classified.class, message);
+        pushActivity('error', classified.class, message);
         assistantDraftRef.current = '';
         assistantBubbleRef.current = null;
         setSocketState('error');
@@ -1456,8 +1556,8 @@ export function App() {
       void runCommand(text);
       return;
     }
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      pushActivity('error', '还没连接', '先连上电脑上的服务再发送。');
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || lhDisabled) {
+      pushActivity('error', '已断开', '未发送的文字还在输入框。点重试只重新连接，不会重发上一句。');
       return;
     }
     if (attachments.some((item) => item.status === 'uploading')) {
@@ -1485,11 +1585,13 @@ export function App() {
     assistantBubbleRef.current = pushBubble('assistant', 'LuckyAgent', '', 'streaming');
     setSocketState('running');
     pushFeed('sent');
-    wsRef.current.send(JSON.stringify(buildChatOutboundFrame(
+    const frame = JSON.stringify(buildChatOutboundFrame(
       text,
       createChatRequestId(),
       ready.length > 0 ? ready : undefined,
-    )));
+    ));
+    sentFramesRef.current = [...sentFramesRef.current, frame];
+    wsRef.current.send(frame);
   }
 
   // Enter sends, Shift+Enter inserts a newline — the same shortcut the Claude web chat uses.
@@ -1644,7 +1746,7 @@ export function App() {
 
   const connectionLabel = connected
     ? busy ? `处理中 · ${socketSessionRef.current || session}` : `已连接 · ${socketSessionRef.current || session}`
-    : socketState === 'connecting' ? '连接中' : socketState === 'error' ? '出错' : '离线';
+    : socketState === 'connecting' ? '连接中' : staleSnapshot ? '已断开' : socketState === 'error' ? (failureHint || '出错') : '离线';
   const connectionTone = connected ? 'ok' : socketState === 'error' ? 'err' : 'idle';
   const chatTimeline = useMemo(() => buildChatTimeline(messages), [messages]);
   const latestProcessId = [...chatTimeline].reverse().find((item) => item.kind === 'process')?.id;
@@ -1800,6 +1902,10 @@ export function App() {
         </nav>
 
         <div className="sidebar-foot">
+          {staleSnapshot ? <p className="stale-note">已加载内容不是最新状态。依赖服务的查询和写入已停用。</p> : null}
+          {!connected && socketState !== 'connecting' ? (
+            <button className="ghost" type="button" onClick={retryConnection}>重试</button>
+          ) : null}
           <button className={`status-chip ${connectionTone}`} type="button" onClick={() => setConnectionOpen(true)}>
             <span className="status-dot" />
             <span>{connectionLabel}</span>
@@ -1984,7 +2090,7 @@ export function App() {
               <span className="status-dot" />
               <span>{connectionLabel}</span>
             </button>
-            <button className="icon-button" type="button" title="刷新" onClick={() => void loadDashboard()} disabled={loadingDashboard}>
+            <button className="icon-button" type="button" title="刷新" onClick={() => void loadDashboard()} disabled={loadingDashboard || lhDisabled}>
               <IconRefresh />
             </button>
             {!sessionsOpen ? (
@@ -2003,6 +2109,18 @@ export function App() {
           </div>
         </header>
 
+        {keyConflict ? (
+          <div className="popover connection-popover" role="dialog" aria-label="密钥冲突">
+            <div className="popover-head"><strong>密钥冲突</strong></div>
+            <p>安全存储与网页副本不一致。解决前只用安全存储里的密钥。</p>
+            <p>现有 {redactKey(keyConflict.stored)}</p>
+            <p>旧网页 {redactKey(keyConflict.web)}</p>
+            <div className="popover-actions">
+              <button className="ghost" type="button" onClick={() => chooseKeyConflict('保留现有')}>保留现有</button>
+              <button className="ghost" type="button" onClick={() => chooseKeyConflict('改用旧网页密钥')}>改用旧网页密钥</button>
+            </div>
+          </div>
+        ) : null}
         {connectionOpen ? (
           <>
             <div className="popover-backdrop" onClick={() => setConnectionOpen(false)} />
@@ -2028,6 +2146,20 @@ export function App() {
               <label className="field">
                 <span>会话 ID</span>
                 <input value={session} onChange={(event) => setSession(event.target.value)} spellCheck={false} />
+              </label>
+              <label className="field">
+                <span>密钥</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="空则不带密钥"
+                  value={apiKey}
+                  onChange={(event) => {
+                    setApiKey(event.target.value);
+                    writeStored(API_KEY_STORAGE_KEY, event.target.value);
+                  }}
+                />
               </label>
               <div className="popover-actions">
                 <button className="ghost" type="button" onClick={() => void loadSessionHistory()}>读取历史</button>

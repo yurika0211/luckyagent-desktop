@@ -3,7 +3,8 @@
 
 use std::sync::Mutex;
 
-use lh_host::{ProcessEnv, Session, SessionKind};
+use lh_host::secret_store::{SecretStore, SessionSecret};
+use lh_host::{try_lock_instance, InstanceLock, LaunchClaim, ProcessEnv, Session, SessionKind};
 use tauri::{Manager, RunEvent, WebviewWindow};
 
 struct StatusText {
@@ -15,6 +16,10 @@ struct HostState {
     session: Mutex<Option<Session>>,
     status: Mutex<Option<StatusText>>,
     api_base: Mutex<Option<String>>,
+    /// Set only after a secret-service write and a matching read-back.
+    api_key: Mutex<Option<String>>,
+    /// Live lock. Dropped on exit, including a crash of this process.
+    instance: Mutex<Option<InstanceLock>>,
 }
 
 fn main() {
@@ -22,6 +27,8 @@ fn main() {
         session: Mutex::new(None),
         status: Mutex::new(None),
         api_base: Mutex::new(None),
+        api_key: Mutex::new(None),
+        instance: Mutex::new(None),
     };
     tauri::Builder::default()
         .manage(host)
@@ -38,6 +45,27 @@ fn main() {
         })
         .setup(|app| {
             let env = ProcessEnv;
+            let lock_path = lh_host::instance_lock_path(&env);
+            match try_lock_instance(&lock_path) {
+                Ok(lock) => {
+                    if let Ok(mut slot) = app.state::<HostState>().instance.lock() {
+                        *slot = Some(lock);
+                    }
+                }
+                Err(LaunchClaim::AlreadyRunning) => {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.set_focus();
+                    }
+                    push_status(app, "已有窗口，这一次不创建第二套进程管理", "");
+                    return Ok(());
+                }
+                Err(LaunchClaim::First) => {}
+            }
+            if let Ok(stored) = SessionSecret.read() {
+                if let Ok(mut slot) = app.state::<HostState>().api_key.lock() {
+                    *slot = stored;
+                }
+            }
             let path = lh_host::config_path(&env);
             let config = match lh_host::load_config(path.as_deref()) {
                 Ok(config) => config,
@@ -123,15 +151,21 @@ fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {
     let Some(state) = window.try_state::<HostState>() else {
         return;
     };
-    let Ok(slot) = state.api_base.lock() else {
+    let Ok(base_slot) = state.api_base.lock() else {
         return;
     };
-    let Some(base) = slot.as_ref() else {
+    let Some(base) = base_slot.clone() else {
         return;
+    };
+    drop(base_slot);
+    let key = state.api_key.lock().ok().and_then(|slot| slot.clone());
+    let key_json = match &key {
+        Some(value) => serde_json::to_string(value).unwrap_or_else(|_| "null".to_string()),
+        None => "null".to_string(),
     };
     let script = format!(
-        "window.luckyDesktop = {{ platform: 'tauri', apiBase: {}, isElectron: false }};",
-        serde_json::to_string(base).unwrap_or_else(|_| "\"http://127.0.0.1:9090\"".to_string())
+        "window.luckyDesktop = {{ platform: 'tauri', apiBase: {}, apiKey: {key_json}, isElectron: false }};",
+        serde_json::to_string(&base).unwrap_or_else(|_| "\"http://127.0.0.1:9090\"".to_string())
     );
     let _ = window.eval(script);
 }

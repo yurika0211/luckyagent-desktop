@@ -802,6 +802,13 @@ svg {
   cursor: default;
 }
 
+.stale-note {
+  margin: 0 0 8px;
+  color: var(--muted, #8a8378);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .status-chip {
   display: inline-flex;
   align-items: center;

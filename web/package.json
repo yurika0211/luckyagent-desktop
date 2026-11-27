@@ -6,7 +6,7 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --strictPort false",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test src/fileAccept.test.ts src/chatTimeline.test.ts src/chatOutbound.test.ts"
+    "test": "node --test src/fileAccept.test.ts src/chatTimeline.test.ts src/chatOutbound.test.ts src/connectionPolicy.test.ts src/keyMigration.test.ts src/runtimeAuth.test.ts"
   },
   "dependencies": {
     "katex": "^0.16.11",
