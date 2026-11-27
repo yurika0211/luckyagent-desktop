@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use lh_host::secret_store::{SecretStore, SessionSecret};
+use lh_host::secret_store::{write_and_read_back, SecretStore, SessionSecret};
 use lh_host::{try_lock_instance, InstanceLock, LaunchClaim, ProcessEnv, Session, SessionKind};
 use luckyagent_desktop::remote_bridge;
 use luckyagent_desktop::remote_bridge::BridgeSlot;
@@ -47,6 +47,7 @@ fn main() {
     };
     tauri::Builder::default()
         .manage(host)
+        .invoke_handler(tauri::generate_handler![save_desktop_key])
         .on_page_load(|webview, payload| {
             let Some(window) = webview.app_handle().get_webview_window(webview.label()) else {
                 return;
@@ -284,6 +285,26 @@ fn snapshots_match(left: &remote_bridge::ClientSnapshot, right: &remote_bridge::
         && left.ws_url == right.ws_url
 }
 
+/// Page asks the shell to store a key. The secret is not written to the log.
+/// `null` means the write or the read-back failed and the web copy must stay.
+#[tauri::command]
+fn save_desktop_key(app: tauri::AppHandle, secret: String) -> Option<String> {
+    let trimmed = secret.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|ch| ch.is_control()) {
+        return None;
+    }
+    let read_back = write_and_read_back(&SessionSecret, trimmed).ok()?;
+    let state = app.state::<HostState>();
+    if let Ok(mut slot) = state.api_key.lock() {
+        *slot = Some(read_back.clone());
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        // Empty string is the "a key exists" marker. The bytes stay in the shell.
+        let _ = window.eval("if (window.luckyDesktop) window.luckyDesktop.apiKey = '';");
+    }
+    Some(read_back)
+}
+
 fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {
     let Some(state) = window.try_state::<HostState>() else {
         return;
@@ -295,14 +316,19 @@ fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {
         return;
     };
     drop(base_slot);
-    let key = state.api_key.lock().ok().and_then(|slot| slot.clone());
-    let key_json = match &key {
-        Some(value) => serde_json::to_string(value).unwrap_or_else(|_| "null".to_string()),
-        None => "null".to_string(),
-    };
+    // The page only learns that a key exists. The bytes stay in the shell.
+    let key_present = state
+        .api_key
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .map(|value| !value.is_empty())
+        .unwrap_or(false);
+    let key_json = if key_present { "\"\"" } else { "null" };
+    let base_json = serde_json::to_string(&base).unwrap_or_else(|_| "\"http://127.0.0.1:9090\"".to_string());
+    // saveKey returns the read-back or null. The key is an argument, not a log line.
     let script = format!(
-        "window.luckyDesktop = {{ platform: 'tauri', apiBase: {}, apiKey: {key_json}, isElectron: false }};",
-        serde_json::to_string(&base).unwrap_or_else(|_| "\"http://127.0.0.1:9090\"".to_string())
+        "window.luckyDesktop = {{ platform: 'tauri', apiBase: {base_json}, apiKey: {key_json}, isElectron: false, saveKey: function(secret) {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(null); return tauri.core.invoke('save_desktop_key', {{ secret: secret }}).then(function(value) {{ return value == null ? null : String(value); }}).catch(function() {{ return null; }}); }} }};"
     );
     let _ = window.eval(script);
 }
