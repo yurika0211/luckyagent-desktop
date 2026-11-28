@@ -42,8 +42,8 @@
 | --- | --- | --- | --- | --- |
 | 掉线保留窗口、页面和未发送输入，显示断开并提供手动重试 | #10 连接与进程 | `connectionPolicy.ts` `onDisconnect`；`App.tsx` `connect` 的 `close` 与侧栏「重试」 | `unsent input survives disconnect and retry is offered` | done |
 | 已加载内容标明不是最新；依赖 lh 的查询和写入禁用 | #10 连接与进程 | `App.tsx` `connect` 的 `close` 用 `lhWritesEnabled` 保持禁用；`fetchRuntime` 在 `lhDisabled` 时抛错；侧栏 `.stale-note` | `fetchRuntime stays off while lh is disabled` | done |
-| lh 是唯一来源；恢复后重取当前页，旧连接未完成请求失效 | #10 连接与进程 | `App.tsx` `connect` 的 `generation` 与 `applySnapshotRefresh` | `stale in-flight refresh is dropped and drafts stay` | done |
-| 草稿、未提交表单和滚动位置不被刷新覆盖 | #10 连接与进程 | `applySnapshotRefresh` | 同上 | done |
+| lh 是唯一来源；恢复后重取当前页，旧连接未完成请求失效 | #10 连接与进程 | `App.tsx` `connect` 的 `generation`（旧连接的 open/close 直接返回）；连上后由 `connected` effect 重取会话列表和运行面板 | `stale in-flight refresh is dropped and drafts stay` | done |
+| 草稿、未提交表单和滚动位置不被刷新覆盖 | #10 连接与进程 | `connectionPolicy.ts` `applySnapshotRefresh` 规则；连上后的重取只写会话列表和运行面板，不碰输入框和滚动 | 同上 | done |
 | 重试只重新探测，不重放聊天，且不并发拉起 | #10 连接与进程 | `decideRetry` / `beginRetry`；`lh-host` `guard_start` | `retry does not resend a prior chat frame`、`a second retry does not start while one is in flight`；`second_launch_does_not_claim_and_crash_rediscovery_has_no_stop` | done |
 | 可达与鉴权分开；只有明确凭证错误才引导改 API key | #10 连接与进程 | `classifyFailure` | `the six failure classes stay distinct and HTTP 403 is not a bad key` | done |
 | 失败分六类；HTTP 403 不是密钥错误 | #10 连接与进程 | `classifyFailure` | 同上 | done |
