@@ -1,3 +1,4 @@
+import { DASHBOARD_PATHS, dashboardFromLh } from './dashboardStats';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   ActivityNote,
@@ -69,7 +70,6 @@ import {
   type RestartRight,
 } from './surfaceOps';
 import {
-  applySnapshotRefresh,
   beginRetry,
   authHeader,
   browserDevSocket,
@@ -812,6 +812,15 @@ export function App() {
   const busy = socketState === 'running';
   const uploading = attachments.some((item) => item.status === 'uploading');
 
+  // Issue #10: after (re)connecting, refetch the session list. The mount-time
+  // fetch may have run against another address or key and stayed failed.
+  useEffect(() => {
+    if (!connected || lhDisabled) return;
+    void loadSessions('');
+    void loadDashboard();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected, lhDisabled, effectiveBase]);
+
   // Android AppViewModel.loadContextInspect: refresh on session change and after each turn.
   useEffect(() => {
     if (!connected || lhDisabled) return;
@@ -1056,29 +1065,24 @@ export function App() {
 
   async function loadDashboard() {
     setLoadingDashboard(true);
-    try {
-      const [statusRes, dataRes] = await Promise.all([fetch('/api/status'), fetch('/api/data')]);
-      const nextStatus = (await statusRes.json()) as DashboardStatus;
-      const nextData = (await dataRes.json()) as DashboardData;
-      setStatus(nextStatus);
-      setData(nextData);
-      setRawLog(JSON.stringify({ status: nextStatus, data: nextData }, null, 2));
-      const preferred = normalizeApiBase(String(nextData.api_addr || nextStatus.addr || ''));
-      // A saved or typed API base wins. Dashboard discovery only fills the
-      // default, otherwise Refresh snaps a custom port back to :9090.
-      if (preferred && !apiBaseTouchedRef.current) setApiBase(preferred);
-      const recent = nextData.sessions_recent;
-      if (recent?.length) {
-        setSessions((prev) => {
-          if (prev.length) return prev;
-          return recent
-            .filter((item): item is RuntimeSession => Boolean(item.id))
-            .map((item) => ({ ...item, id: item.id as string }));
-        });
+    const read = async <T,>(path: string): Promise<T | null> => {
+      try {
+        const response = await fetchRuntime(path);
+        return response.ok ? ((await response.json()) as T) : null;
+      } catch {
+        return null;
       }
-    } catch (error) {
-      setRawLog(String(error));
-      pushActivity('error', '读取面板失败', String(error));
+    };
+    try {
+      const [stats, memory, tools] = await Promise.all([
+        read<Parameters<typeof dashboardFromLh>[0]>(DASHBOARD_PATHS.stats),
+        read<Parameters<typeof dashboardFromLh>[1]>(DASHBOARD_PATHS.memory),
+        read<Parameters<typeof dashboardFromLh>[2]>(DASHBOARD_PATHS.tools),
+      ]);
+      const next = dashboardFromLh(stats, memory, tools);
+      setStatus(next.status);
+      setData(next.data);
+      setRawLog(JSON.stringify({ stats, memory, tools: tools ? { count: next.data.tools_total } : null }, null, 2));
     } finally {
       setLoadingDashboard(false);
     }
@@ -1519,14 +1523,7 @@ export function App() {
       setSocketState('connected');
       pushActivity('socket', '已连接', `${target} · ${connectionActivity(socketHref, nextConnection.apiKey)}`);
       pushFeed(`connected ${target}`);
-      const refreshed = applySnapshotRefresh({
-        composer,
-        scrollTop: streamRef.current?.scrollTop ?? 0,
-        draft: composer,
-        generation,
-        responseGeneration: generation,
-      });
-      if (refreshed.applied) void loadDashboard();
+      // The session list and dashboard refetch in the `connected` effect, which sees fresh state.
     });
 
     socket.addEventListener('close', () => {
@@ -2201,7 +2198,6 @@ export function App() {
     ['会话', String(data.sessions_total ?? status.sessions_total ?? sessions.length)],
     ['记忆', String(data.memory_total ?? status.memory_total ?? 0)],
     ['工具', String(data.tools_total ?? data.tools_enabled ?? status.tools_builtin_total ?? 0)],
-    ['24 小时超时', String(data.timeout_events_24h ?? 0)],
     ['服务地址', effectiveBase],
     ['连接', socketSessionRef.current ? `${socketState} · ${socketSessionRef.current}` : socketState],
   ];
