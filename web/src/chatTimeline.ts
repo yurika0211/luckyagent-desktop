@@ -67,13 +67,34 @@ function isAssistantAnswer(message: TimelineMessage): boolean {
 }
 
 /**
- * Group reasoning and tool steps that sit between a user turn and the
- * assistant answer. A following user message starts a new fold.
+ * Assistant text that the turn continued past (more reasoning or tool steps
+ * follow before the next user message). Android marks these bubbles
+ * isIntermediate (ChatHistory.kt: assistant with tool calls; AppViewModel
+ * foldAssistantRound) and folds them with the steps, so only the final
+ * answer of a turn stays in the thread.
+ */
+export function intermediateAssistantIds(messages: TimelineMessage[]): Set<string> {
+  const ids = new Set<string>();
+  let laterStep = false;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message.role === 'user') laterStep = false;
+    else if (isProcessStep(message)) laterStep = true;
+    else if (isAssistantAnswer(message) && laterStep) ids.add(message.id);
+  }
+  return ids;
+}
+
+/**
+ * Group reasoning, tool steps and intermediate assistant text that sit
+ * between a user turn and its final answer. A following user message starts
+ * a new fold.
  */
 export function buildChatTimeline(messages: TimelineMessage[]): TimelineItem[] {
   const items: TimelineItem[] = [];
   let steps: TimelineMessage[] = [];
   let fold = 0;
+  const intermediate = intermediateAssistantIds(messages);
 
   const flush = () => {
     const visible = visibleProcessSteps(steps);
@@ -85,7 +106,7 @@ export function buildChatTimeline(messages: TimelineMessage[]): TimelineItem[] {
   };
 
   messages.forEach((message) => {
-    if (isProcessStep(message)) {
+    if (isProcessStep(message) || intermediate.has(message.id)) {
       steps.push(message);
       return;
     }

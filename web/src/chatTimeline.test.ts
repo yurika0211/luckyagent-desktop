@@ -72,3 +72,30 @@ test('exposedReasoning yields once the answer arrives', () => {
   assert.equal(exposedReasoning(steps, false)?.id, 'r1');
   assert.equal(exposedReasoning(steps, true), null);
 });
+
+test('assistant text followed by more steps folds; only the final answer stays out', () => {
+  const items = buildChatTimeline([
+    { id: 'u1', role: 'user', body: 'q' },
+    { id: 'r1', role: 'reasoning', body: 'a', reasoningHasContent: true },
+    { id: 'a1', role: 'assistant', body: '先看看' },
+    { id: 't1', role: 'tool_call', tool: { name: 'terminal', done: true } },
+    { id: 'a2', role: 'assistant', body: '再查一下' },
+    { id: 't2', role: 'tool_call', tool: { name: 'file_read', done: true } },
+    { id: 'a3', role: 'assistant', body: '结论' },
+    { id: 'u2', role: 'user', body: 'next' },
+    { id: 'a4', role: 'assistant', body: '直接回答' },
+  ]);
+  assert.deepEqual(
+    items.map((item) => (item.kind === 'process' ? `fold:${item.steps.map((s) => s.id).join(',')}` : item.id)),
+    ['u1', 'fold:r1,a1,t1,a2,t2', 'a3', 'u2', 'a4'],
+  );
+});
+
+test('a still-running turn keeps its latest assistant text visible until a step follows', () => {
+  const items = buildChatTimeline([
+    { id: 'u1', role: 'user', body: 'q' },
+    { id: 't1', role: 'tool_call', tool: { name: 'terminal', done: true } },
+    { id: 'a1', role: 'assistant', body: '正在写' },
+  ]);
+  assert.deepEqual(items.map((item) => item.kind === 'process' ? 'fold' : item.id), ['u1', 'fold', 'a1']);
+});

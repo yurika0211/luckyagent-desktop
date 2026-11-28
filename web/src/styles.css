@@ -4900,3 +4900,12 @@ details.settings-card[open] > summary {
   flex: 0 0 76px;
   font-variant-numeric: tabular-nums;
 }
+
+/* In-between replies inside the thinking pane read as plain text, a shade
+   stronger than reasoning, with a thin accent rule to mark them as said. */
+.thinking-step.interim-reply {
+  margin: 4px 14px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--accent-soft);
+  color: var(--text);
+}

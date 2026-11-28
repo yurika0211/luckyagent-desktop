@@ -2692,9 +2692,6 @@ export function App() {
             ) : null}
             <div className="topbar-title">
               <h1>{view === 'chat' ? chatTitle : VIEW_TITLES[view]}</h1>
-              {view === 'chat' && chatTitle !== (session || DEFAULT_SESSION) ? (
-                <span className="topbar-sub">{session || DEFAULT_SESSION}</span>
-              ) : null}
             </div>
           </div>
         </header>
@@ -3114,9 +3111,9 @@ export function App() {
               </div>
               <div className="thinking-body">
                 {thinkingItem.steps.map((step) => {
-                  if (step.role === 'reasoning') {
+                  if (step.role === 'reasoning' || step.role === 'assistant') {
                     return (
-                      <div className="thinking-step" key={step.id}>
+                      <div className={`thinking-step ${step.role === 'assistant' ? 'interim-reply' : ''}`} key={step.id}>
                         {step.round && step.round > 1 ? <div className="thinking-round">第 {step.round} 轮</div> : null}
                         <Markdown source={step.body || ''} />
                       </div>
