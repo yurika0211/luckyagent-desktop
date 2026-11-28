@@ -1231,6 +1231,10 @@ img.is-avatar {
   background: var(--user-bubble);
   font-size: 15px;
   line-height: 1.65;
+  /* Pasted logs carry long unbroken tokens; wrap them inside the bubble
+     instead of widening the thread. Code blocks keep their own scroll. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .turn.assistant {
@@ -1278,6 +1282,7 @@ img.is-avatar {
   min-width: 0;
   font-size: 15.5px;
   line-height: 1.72;
+  overflow-wrap: anywhere;
 }
 
 .turn-actions {
