@@ -1,5 +1,5 @@
 import { DASHBOARD_PATHS, dashboardFromLh } from './dashboardStats';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type {
   ActivityNote,
   ChatMessage,
@@ -65,7 +65,6 @@ import {
   restartPrompt,
   restartRequest,
   showsLuckyComposer,
-  voiceInputAvailable,
   type MessageQuote,
   type RestartRight,
 } from './surfaceOps';
@@ -91,6 +90,8 @@ import {
 import { applyMigrationStep, keyInUse, planConflictChoice, planKeyMigration, redactKey, webCopyMayBeDeleted, type KeyConflictChoice } from './keyMigration';
 import { fetchRuntimeRequest } from './runtimeAuth';
 import { shellLayout } from './shellLayout';
+import { loadAppearance, saveAppearance, type Appearance } from './appearance';
+import { BrandMark } from './components/AppearanceSettings';
 import {
   buildChatTimeline,
   processFoldLabel,
@@ -150,13 +151,6 @@ const MAX_MESSAGES = 500;
 const MAX_ACTIVITY = 48;
 const HISTORY_PAGE = 60;
 const COMPOSER_MAX_HEIGHT = 260;
-
-const SUGGESTIONS = [
-  '总结这个会话到现在做了什么',
-  '现在有哪些工具可用？',
-  '看一下渠道状态，有失败就告诉我',
-  '解释当前的运行配置',
-];
 
 /* ---------------------------------------------------------------- icons */
 
@@ -350,14 +344,6 @@ function IconGraph() {
   );
 }
 
-function IconActivity() {
-  return (
-    <svg {...stroke}>
-      <path d="M3 12h3.5l2.5 7 4-14 2.5 7H21" />
-    </svg>
-  );
-}
-
 function IconFile() {
   return (
     <svg {...stroke}>
@@ -424,31 +410,6 @@ function IconOpen() {
     <svg {...stroke}>
       <path d="M14 5h5v5M19 5 10 14" />
       <path d="M18 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
-    </svg>
-  );
-}
-
-// One heart-shaped leaf, tip at the origin, body pointing up; four rotated
-// copies plus a stem make the four-leaf clover from the app icon.
-const CLOVER_LEAF =
-  'M0 0C0 0 -3.78 -2.73 -3.78 -5.12C-3.78 -6.47 -2.77 -7.39 -1.64 -7.39C-0.84 -7.39 -0.25 -6.93 0 -6.47C0.25 -6.93 0.84 -7.39 1.64 -7.39C2.77 -7.39 3.78 -6.47 3.78 -5.12C3.78 -2.73 0 0 0 0Z';
-
-function LogoMark() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <g transform="translate(11.4 11)" fill="currentColor">
-        <path d={CLOVER_LEAF} transform="rotate(40)" />
-        <path d={CLOVER_LEAF} transform="rotate(130)" />
-        <path d={CLOVER_LEAF} transform="rotate(220)" />
-        <path d={CLOVER_LEAF} transform="rotate(310)" />
-      </g>
-      <path
-        d="M11.6 12.6c.2 3.4 1.1 5.6 2.8 7.2"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
     </svg>
   );
 }
@@ -560,14 +521,6 @@ function sessionAge(value?: string): string {
   if (hours < 1) return '刚刚';
   if (hours < 24) return `${Math.floor(hours)} 小时前`;
   return `${Math.floor(hours / 24)} 天前`;
-}
-
-function greeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 5) return '还醒着';
-  if (hour < 12) return '早上好';
-  if (hour < 18) return '下午好';
-  return '晚上好';
 }
 
 function roleTitle(role: Bubble['role'], name?: string): string {
@@ -752,7 +705,9 @@ export function App() {
       window.removeEventListener('keydown', onKey);
     };
   }, []);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [appearance, setAppearance] = useState<Appearance>(() => loadAppearance());
+  // Latest error, shown once above the composer instead of in a debug panel.
+  const [errorNotice, setErrorNotice] = useState<{ title: string; body: string } | null>(null);
   const [thinkingOpen, setThinkingOpen] = useState<TimelineItem | null>(null);
   const [liveSummary, setLiveSummary] = useState('');
   const [processNotice, setProcessNotice] = useState('');
@@ -1022,6 +977,16 @@ export function App() {
   function pushActivity(kind: ActivityNote['kind'], title: string, body: string, meta?: string) {
     const next: ActivityNote = { id: makeId(kind), kind, title, body, meta: meta || nowLabel() };
     setActivity((prev) => [next, ...prev].slice(0, MAX_ACTIVITY));
+    if (kind === 'error') setErrorNotice({ title, body });
+  }
+
+  function changeAppearance(next: Appearance) {
+    try {
+      saveAppearance(next);
+      setAppearance(next);
+    } catch (error) {
+      pushActivity('error', '外观没有保存', `浏览器存储已满或不可用：${String(error)}`);
+    }
   }
 
   function pushFeed(text: string) {
@@ -2257,7 +2222,6 @@ export function App() {
           >
             思维 {thinkingEffort}
           </button>
-          {voiceInputAvailable() ? null : <span className="muted">语音输入在桌面页不可用</span>}
         </div>
       ) : null}
       {pendingApproval ? (
@@ -2419,13 +2383,14 @@ export function App() {
         sessionsFixed ? 'sessions-fixed' : '',
         sessionsOverlay ? 'sessions-overlay' : '',
         navOverlay ? 'nav-open' : '',
-        inspectorOpen ? 'inspector-open' : '',
+        appearance.background ? 'has-wallpaper' : '',
       ].filter(Boolean).join(' ')}
+      style={appearance.background ? ({ '--wallpaper': `url(${appearance.background})`, '--wallpaper-dim': `${appearance.dim}%` } as CSSProperties) : undefined}
     >
       <aside className="sidebar" aria-label="导航" aria-hidden={!layout.rail && !navOverlay}>
         <div className="sidebar-head">
           <div className="brand">
-            <span className="brand-mark"><LogoMark /></span>
+            <BrandMark avatar={appearance.avatar} className="brand-mark" />
             <span className="brand-text">
               <span className="brand-name">LuckyAgent</span>
               <span className="brand-sub">本地客户端</span>
@@ -2595,7 +2560,7 @@ export function App() {
                   >
                     <span className="chat-title">{item.title || item.id}</span>
                     <span className="chat-meta">
-                      {item.message_count ?? 0} messages · {sessionAge(item.updated_at || item.created_at)}
+                      {item.message_count ?? 0} 条 · {sessionAge(item.updated_at || item.created_at)}
                     </span>
                   </button>
                   <button
@@ -2700,17 +2665,6 @@ export function App() {
             <button className={`status-chip ${connectionTone}`} type="button" onClick={() => setConnectionOpen((prev) => !prev)}>
               <span className="status-dot" />
               <span>{connectionLabel}</span>
-            </button>
-            <button className="icon-button" type="button" title="刷新" onClick={() => void loadDashboard()} disabled={loadingDashboard || lhDisabled}>
-              <IconRefresh />
-            </button>
-            <button
-              className={`icon-button ${inspectorOpen ? 'active' : ''}`}
-              type="button"
-              title="活动记录"
-              onClick={() => setInspectorOpen((prev) => !prev)}
-            >
-              <IconActivity />
             </button>
           </div>
         </header>
@@ -2881,25 +2835,8 @@ export function App() {
               }}
             >
               {messages.length === 0 ? (
-                <div className="hero">
-                  <div className="hero-mark"><LogoMark /></div>
-                  <h2>{greeting()}</h2>
-                  <p>{connected ? '直接提问，或从会话列表打开以前的会话。' : desktopBridge()?.isElectron ? '桌面正在启动本机服务，连上后会自动进入。也可以从会话列表打开以前的会话。' : '先连上电脑上的服务，或从会话列表打开以前的会话。'}</p>
-                  <div className="hero-suggestions">
-                    {SUGGESTIONS.map((item) => (
-                      <button
-                        className="suggestion"
-                        type="button"
-                        key={item}
-                        onClick={() => {
-                          setComposer(item);
-                          composerRef.current?.focus();
-                        }}
-                      >
-                        {item}
-                      </button>
-                    ))}
-                  </div>
+                <div className="thread-empty" aria-hidden="true">
+                  <BrandMark avatar={appearance.avatar} className="empty-mark" />
                 </div>
               ) : (
                 <div className="thread-inner">
@@ -2969,7 +2906,7 @@ export function App() {
                       const streaming = msg.meta === 'streaming';
                       return (
                         <div className="turn assistant" key={msg.id}>
-                          <div className="assistant-avatar"><LogoMark /></div>
+                          <BrandMark avatar={appearance.avatar} className="assistant-avatar" />
                           <div className="assistant-body">
                             {msg.body ? <Markdown source={msg.body || ''} /> : <span className="typing"><i /><i /><i /></span>}
                             {msg.attachments?.length ? (
@@ -3060,6 +2997,12 @@ export function App() {
                   <button className="text-button" type="button" onClick={() => connect()}>{desktopBridge()?.isElectron ? '重试连接' : '现在连接'}</button>
                 </div>
               ) : null}
+              {errorNotice ? (
+                <div className="composer-notice error-notice" role="alert">
+                  <span><strong>{errorNotice.title}</strong>{errorNotice.body ? ` · ${errorNotice.body}` : ''}</span>
+                  <button className="text-button" type="button" onClick={() => setErrorNotice(null)}>关闭</button>
+                </div>
+              ) : null}
               {composerBox}
               {dropNotice ? (
                 <div className="composer-notice drop-reject" role="status">
@@ -3067,7 +3010,6 @@ export function App() {
                   <button className="text-button" type="button" onClick={() => setDropNotice('')}>知道了</button>
                 </div>
               ) : null}
-              <div className="composer-hint">Enter 发送 · Shift + Enter 换行</div>
             </div>
             <div className="chat-drop-overlay" role="status" aria-hidden={!dropActive}>
               <span>松开即可添加附件</span>
@@ -3077,7 +3019,56 @@ export function App() {
           <div className="view-scroll">
             <div className="view-inner">
               {view === 'settings' ? (
-                <Settings fetchRuntime={fetchRuntime} pushActivity={pushActivity} />
+                <Settings
+                  fetchRuntime={fetchRuntime}
+                  pushActivity={pushActivity}
+                  appearance={appearance}
+                  onAppearance={changeAppearance}
+                  diagnostics={
+                    <section className="settings-section" aria-labelledby="diagnostics-heading">
+                      <div className="section-head">
+                        <div>
+                          <h3 id="diagnostics-heading">诊断</h3>
+                          <p className="settings-desc">排查问题时看这里：运行状态、最近事件和原始数据。</p>
+                        </div>
+                        <div className="panel-actions">
+                          <button className="ghost" type="button" onClick={() => setActivity([])}>清空事件</button>
+                          <button className="ghost" type="button" onClick={() => void loadDashboard()} disabled={loadingDashboard || lhDisabled}>刷新</button>
+                        </div>
+                      </div>
+                      <div className="settings-card">
+                        {stats.map(([key, value]) => (
+                          <div className="context-row" key={key}><span>{key}</span><span>{formatValue(value)}</span></div>
+                        ))}
+                        {data.timeout_last_error ? (
+                          <div className="context-row">
+                            <span>最近一次超时</span>
+                            <span>{data.timeout_last_error.layer || '未知'} · {data.timeout_last_error.config_path || '无'}</span>
+                          </div>
+                        ) : null}
+                      </div>
+                      <details className="settings-card">
+                        <summary>最近事件（{activity.length}）</summary>
+                        <div className="activity-list">
+                          {activity.length === 0 ? <div className="empty-line">还没有事件</div> : null}
+                          {activity.map((item) => (
+                            <article className={`activity ${item.kind}`} key={item.id}>
+                              <div className="activity-head">
+                                <span>{item.title}</span>
+                                <small>{item.meta}</small>
+                              </div>
+                              <p>{item.body}</p>
+                            </article>
+                          ))}
+                        </div>
+                      </details>
+                      <details className="settings-card">
+                        <summary>原始数据</summary>
+                        <pre className="raw">{rawLog}</pre>
+                      </details>
+                    </section>
+                  }
+                />
               ) : view === 'memory' ? (
                 <MemoryGraph fetchRuntime={fetchRuntime} pushActivity={pushActivity} liveTraces={memoryTraces} />
               ) : view === 'gateways' ? (
@@ -3116,57 +3107,6 @@ export function App() {
         </div>
       ) : null}
 
-      <aside className="inspector">
-        <div className="inspector-head">
-          <strong>活动记录</strong>
-          <div className="inspector-head-actions">
-            <button className="text-button" type="button" onClick={() => setActivity([])}>清空</button>
-            <button className="icon-button tiny" type="button" title="关闭" onClick={() => setInspectorOpen(false)}>
-              <IconClose />
-            </button>
-          </div>
-        </div>
-
-        <div className="inspector-body">
-          <section className="inspector-section">
-            <h3>运行</h3>
-            <div className="kv-list">
-              {stats.map(([key, value]) => (
-                <div className="kv" key={key}>
-                  <span>{key}</span>
-                  <strong>{formatValue(value)}</strong>
-                </div>
-              ))}
-            </div>
-            {data.timeout_last_error ? (
-              <div className="muted-tag">
-                最近一次超时：{data.timeout_last_error.layer || '未知'} · {data.timeout_last_error.config_path || '无'}
-              </div>
-            ) : null}
-          </section>
-
-          <section className="inspector-section">
-            <h3>事件</h3>
-            <div className="activity-list">
-              {activity.length === 0 ? <div className="empty-line">还没有活动</div> : null}
-              {activity.map((item) => (
-                <article className={`activity ${item.kind}`} key={item.id}>
-                  <div className="activity-head">
-                    <span>{item.title}</span>
-                    <small>{item.meta}</small>
-                  </div>
-                  <p>{item.body}</p>
-                </article>
-              ))}
-            </div>
-          </section>
-
-          <section className="inspector-section">
-            <h3>Raw data</h3>
-            <pre className="raw">{rawLog}</pre>
-          </section>
-        </div>
-      </aside>
     </div>
   );
 }

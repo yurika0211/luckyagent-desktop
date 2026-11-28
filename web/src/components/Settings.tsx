@@ -1,10 +1,16 @@
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import type { Appearance } from '../appearance';
+import { AppearanceSettings } from './AppearanceSettings';
 import type { ActivityNote } from '../types';
 import { healthDetail, healthLive } from '../lhApi';
 
 interface SettingsProps {
   fetchRuntime: (path: string, init?: RequestInit) => Promise<Response>;
   pushActivity: (kind: ActivityNote['kind'], title: string, body: string, meta?: string) => void;
+  appearance: Appearance;
+  onAppearance: (next: Appearance) => void;
+  /** Runtime stats and the event log, moved here from the chat view. */
+  diagnostics?: ReactNode;
 }
 
 type RuntimeConfig = Record<string, any>;
@@ -99,7 +105,7 @@ function HealthCheck({ fetchRuntime }: Pick<SettingsProps, 'fetchRuntime'>) {
   );
 }
 
-export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
+export function Settings({ fetchRuntime, pushActivity, appearance, onAppearance, diagnostics }: SettingsProps) {
   const [config, setConfig] = useState<RuntimeConfig>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -274,6 +280,8 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
       <div ref={errorRef} className="settings-error" role="alert" tabIndex={-1} hidden={!error}>{error}</div>
       <p className="settings-live" role="status">{saving ? '正在保存配置，请稍候。' : ''}</p>
 
+      <AppearanceSettings value={appearance} onChange={onAppearance} />
+
       <section className="settings-section" aria-labelledby="models-heading">
         <div className="section-head">
           <div>
@@ -411,6 +419,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
       </section>
 
       <HealthCheck fetchRuntime={fetchRuntime} />
+      {diagnostics}
 
       <section className="settings-section" aria-labelledby="advanced-heading">
         <div className="section-head">
