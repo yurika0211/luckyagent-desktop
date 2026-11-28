@@ -21,6 +21,17 @@ import type {
 import { Markdown } from './components/Markdown';
 import { Gateways } from './components/Gateways';
 import { Settings } from './components/Settings';
+import { ConnectionSettings } from './components/ConnectionSettings';
+import {
+  activeEndpoint,
+  cleanEndpoint,
+  readEndpoints,
+  removeEndpoint,
+  serializeEndpoints,
+  syncActiveEndpoint,
+  upsertEndpoint,
+  type RuntimeEndpoint,
+} from './endpoints';
 import { RuntimeConfig } from './components/RuntimeConfig';
 import { Trajectory } from './components/Trajectory';
 import { MemoryGraph } from './components/MemoryGraph';
@@ -149,6 +160,8 @@ const CRON_DEVICE_KEY = 'lh-gui-cron-device';
 const API_KEY_STORAGE_KEY = 'lh-gui-api-key';
 const USE_BEARER_STORAGE_KEY = 'lh-gui-use-bearer';
 const WS_URL_STORAGE_KEY = 'lh-gui-ws-url';
+const ENDPOINTS_STORAGE_KEY = 'lh-gui-endpoints';
+const ACTIVE_ENDPOINT_STORAGE_KEY = 'lh-gui-active-endpoint';
 const MAX_MESSAGES = 500;
 const MAX_ACTIVITY = 48;
 const HISTORY_PAGE = 60;
@@ -716,6 +729,20 @@ export function App() {
   const [apiKey, setApiKey] = useState(() => readStored(API_KEY_STORAGE_KEY));
   const [useBearer, setUseBearer] = useState(() => readStored(USE_BEARER_STORAGE_KEY) !== '0');
   const [wsUrlOverride, setWsUrlOverride] = useState(() => readStored(WS_URL_STORAGE_KEY));
+  // Android runtime_endpoints: saved computers, each with its own address and key.
+  const [endpoints, setEndpoints] = useState<RuntimeEndpoint[]>(() =>
+    readEndpoints(readStored(ENDPOINTS_STORAGE_KEY), {
+      apiBase: preferredApiBase(),
+      apiKey: readStored(API_KEY_STORAGE_KEY),
+      wsUrl: readStored(WS_URL_STORAGE_KEY),
+      useBearer: readStored(USE_BEARER_STORAGE_KEY) !== '0',
+    }),
+  );
+  const [activeEndpointId, setActiveEndpointId] = useState(() => readStored(ACTIVE_ENDPOINT_STORAGE_KEY));
+  const endpointSwitchRef = useRef(false);
+  const reloadHistoryOnConnectRef = useRef(false);
+  // Bumped once a switched connection is up, so the settings page rereads that computer's config.
+  const [settingsEpoch, setSettingsEpoch] = useState(0);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef(0);
   const appliedConnectionRef = useRef({ apiBase: '', apiKey: '', useBearer: true, wsUrl: '' });
@@ -819,6 +846,73 @@ export function App() {
   const commandDismissedRef = useRef(false);
 
   const effectiveBase = useMemo(() => normalizeApiBase(apiBase) || DEFAULT_API_BASE, [apiBase]);
+  const keysInShell = Boolean(desktopBridge()?.saveKey);
+  const currentEndpoint = activeEndpoint(endpoints, activeEndpointId);
+
+  // Android legacyConnectionChanged: editing the live address or key rewrites the active endpoint.
+  useEffect(() => {
+    setEndpoints((previous) => syncActiveEndpoint(previous, currentEndpoint.id, { apiBase, apiKey, wsUrl: wsUrlOverride, useBearer }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiBase, apiKey, wsUrlOverride, useBearer, currentEndpoint.id]);
+
+  useEffect(() => {
+    writeStored(ENDPOINTS_STORAGE_KEY, serializeEndpoints(endpoints, !keysInShell));
+    writeStored(ACTIVE_ENDPOINT_STORAGE_KEY, currentEndpoint.id);
+  }, [endpoints, currentEndpoint.id, keysInShell]);
+
+  // After a switch renders the new address and key, reconnect with them.
+  useEffect(() => {
+    if (!endpointSwitchRef.current) return;
+    endpointSwitchRef.current = false;
+    // The key belongs to this endpoint, so connectionForHost must not clear it as a host change.
+    appliedConnectionRef.current = { apiBase: effectiveBase, apiKey, useBearer, wsUrl: wsUrlOverride };
+    reloadHistoryOnConnectRef.current = true;
+    disconnect(false);
+    void connect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentEndpoint.id, effectiveBase, apiKey, useBearer, wsUrlOverride]);
+
+  function applyEndpoint(endpoint: RuntimeEndpoint) {
+    apiBaseTouchedRef.current = true;
+    setApiBase(endpoint.apiBase);
+    writeStored(API_BASE_STORAGE_KEY, endpoint.apiBase);
+    if (!keysInShell) {
+      setApiKey(endpoint.apiKey);
+      writeStored(API_KEY_STORAGE_KEY, endpoint.apiKey);
+    }
+    setUseBearer(endpoint.useBearer);
+    writeStored(USE_BEARER_STORAGE_KEY, endpoint.useBearer ? '1' : '0');
+    setWsUrlOverride(endpoint.wsUrl);
+    writeStored(WS_URL_STORAGE_KEY, endpoint.wsUrl);
+    endpointSwitchRef.current = true;
+  }
+
+  function activateEndpoint(id: string, list = endpoints) {
+    const target = list.find((item) => item.id === id);
+    if (!target) return;
+    setActiveEndpointId(target.id);
+    applyEndpoint(target);
+    pushActivity('socket', '切换连接', `${target.name} · ${target.apiBase}`);
+  }
+
+  function saveEndpoint(endpoint: RuntimeEndpoint) {
+    const clean = cleanEndpoint(endpoint);
+    setEndpoints((previous) => upsertEndpoint(previous, clean));
+    if (clean.id !== currentEndpoint.id) return;
+    const changed =
+      clean.apiBase !== currentEndpoint.apiBase ||
+      (!keysInShell && clean.apiKey !== currentEndpoint.apiKey) ||
+      clean.wsUrl !== currentEndpoint.wsUrl ||
+      clean.useBearer !== currentEndpoint.useBearer;
+    if (changed) applyEndpoint(keysInShell ? { ...clean, apiKey: apiKey } : clean);
+  }
+
+  function deleteEndpoint(id: string) {
+    const next = removeEndpoint(endpoints, id);
+    if (next === endpoints) return;
+    setEndpoints(next);
+    if (id === currentEndpoint.id) activateEndpoint(next[0].id, next);
+  }
   useEffect(() => {
     const next = session.trim();
     if (next) localStorage.setItem(SESSION_STORAGE_KEY, next);
@@ -832,6 +926,11 @@ export function App() {
     if (!connected || lhDisabled) return;
     void loadSessions('');
     void loadDashboard();
+    if (reloadHistoryOnConnectRef.current) {
+      reloadHistoryOnConnectRef.current = false;
+      setSettingsEpoch((value) => value + 1);
+      void loadSessionHistory(session, { keepView: true });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connected, lhDisabled, effectiveBase]);
 
@@ -1154,7 +1253,7 @@ export function App() {
 
   // Only the newest page is fetched: a long session runs to thousands of
   // messages and megabytes of JSON, and rendering all of it blocks the thread.
-  async function loadSessionHistory(id = session) {
+  async function loadSessionHistory(id = session, options: { keepView?: boolean } = {}) {
     const target = id.trim();
     if (!target) return;
     try {
@@ -1164,7 +1263,7 @@ export function App() {
       const page = payload.messages || [];
       const switching = target !== session.trim() || (socketSessionRef.current !== '' && socketSessionRef.current !== target);
       setSession(target);
-      setView('chat');
+      if (!options.keepView) setView('chat');
       messageCapRef.current = MAX_MESSAGES;
       setMessages(historyToBubbles(page));
       if (switching && (wsRef.current || socketSessionRef.current)) {
@@ -3164,6 +3263,22 @@ export function App() {
             <div className="view-inner">
               {view === 'settings' ? (
                 <Settings
+                  key={settingsEpoch}
+                  connection={
+                    <ConnectionSettings
+                      endpoints={endpoints}
+                      activeId={currentEndpoint.id}
+                      linkLabel={connectionLabel}
+                      linkTone={connectionTone}
+                      keysInShell={keysInShell}
+                      session={session}
+                      onSession={setSession}
+                      onActivate={(id) => activateEndpoint(id)}
+                      onSave={saveEndpoint}
+                      onDelete={deleteEndpoint}
+                      onReconnect={() => reconnect(session)}
+                    />
+                  }
                   fetchRuntime={fetchRuntime}
                   pushActivity={pushActivity}
                   appearance={appearance}

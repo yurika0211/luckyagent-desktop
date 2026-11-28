@@ -11,6 +11,8 @@ interface SettingsProps {
   onAppearance: (next: Appearance) => void;
   /** Runtime stats and the event log, moved here from the chat view. */
   diagnostics?: ReactNode;
+  /** Saved endpoints and the session ID (Android SettingsEndpointCard). Shown even when config cannot load. */
+  connection?: ReactNode;
 }
 
 type RuntimeConfig = Record<string, any>;
@@ -105,7 +107,7 @@ function HealthCheck({ fetchRuntime }: Pick<SettingsProps, 'fetchRuntime'>) {
   );
 }
 
-export function Settings({ fetchRuntime, pushActivity, appearance, onAppearance, diagnostics }: SettingsProps) {
+export function Settings({ fetchRuntime, pushActivity, appearance, onAppearance, diagnostics, connection }: SettingsProps) {
   const [config, setConfig] = useState<RuntimeConfig>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -246,25 +248,52 @@ export function Settings({ fetchRuntime, pushActivity, appearance, onAppearance,
     event.target.value = '';
   }
 
+  // Android order: 连接, then 状态与外观, then what the computer stores.
+  const deviceHead = (
+    <header className="page-head">
+      <div className="page-head-text">
+        <span className="eyebrow">此设备</span>
+        <h2>基础设置</h2>
+        <p className="settings-desc">此设备的连接、外观与通知。已有的 API 密钥不会回传到这个窗口。</p>
+      </div>
+    </header>
+  );
+  const deviceSections = (
+    <div className="settings-device">
+      <div className="settings-col">
+        <h4 className="settings-group-title">连接</h4>
+        {connection}
+      </div>
+      <div className="settings-col">
+        <h4 className="settings-group-title">状态与外观</h4>
+        <HealthCheck fetchRuntime={fetchRuntime} />
+        <AppearanceSettings value={appearance} onChange={onAppearance} />
+      </div>
+    </div>
+  );
+
   if (loading) {
     return (
-      <section className="settings-panel" aria-busy="true">
-        <div className="settings-loading">正在读取配置…</div>
-      </section>
+      <div className="settings-panel">
+        {deviceHead}
+        {deviceSections}
+        <div className="settings-loading" aria-busy="true">正在读取电脑上的配置…</div>
+      </div>
     );
   }
 
   const configuredCount = MODEL_KINDS.filter(({ id }) => String(models[id] || '').trim()).length;
 
   return (
-    <form className="settings-panel" onSubmit={saveConfig}>
+    <div className="settings-panel">
+    {deviceHead}
+    {deviceSections}
+    <form className="settings-panel settings-runtime" onSubmit={saveConfig}>
       <header className="page-head">
         <div className="page-head-text">
-          <span className="eyebrow">此设备</span>
-          <h2>基础设置</h2>
-          <p className="settings-desc">
-            此设备的连接、外观与通知。已有的 API 密钥不会回传到这个窗口。
-          </p>
+          <span className="eyebrow">电脑</span>
+          <h2>电脑上的配置</h2>
+          <p className="settings-desc">保存在当前连接的电脑上，所有客户端共用。</p>
         </div>
         <div className="panel-actions">
           <button className="ghost" type="button" onClick={() => void loadConfig()}>重新加载</button>
@@ -279,8 +308,6 @@ export function Settings({ fetchRuntime, pushActivity, appearance, onAppearance,
 
       <div ref={errorRef} className="settings-error" role="alert" tabIndex={-1} hidden={!error}>{error}</div>
       <p className="settings-live" role="status">{saving ? '正在保存配置，请稍候。' : ''}</p>
-
-      <AppearanceSettings value={appearance} onChange={onAppearance} />
 
       <section className="settings-section" aria-labelledby="models-heading">
         <div className="section-head">
@@ -418,7 +445,6 @@ export function Settings({ fetchRuntime, pushActivity, appearance, onAppearance,
         </div>
       </section>
 
-      <HealthCheck fetchRuntime={fetchRuntime} />
       {diagnostics}
 
       <section className="settings-section" aria-labelledby="advanced-heading">
@@ -440,5 +466,6 @@ export function Settings({ fetchRuntime, pushActivity, appearance, onAppearance,
         </details>
       </section>
     </form>
+    </div>
   );
 }
