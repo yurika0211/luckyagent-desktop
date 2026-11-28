@@ -2,12 +2,19 @@
    claude.ai web conversation: warm paper background, one centred reading
    column, quiet chrome, and a floating rounded composer. */
 
+:root[data-font="sans"] {
+  --font-body: var(--font-sans);
+}
+
 :root {
   color-scheme: light;
 
-  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue",
-    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-serif: ui-serif, Georgia, Cambria, "Songti SC", "Times New Roman", serif;
+  /* Bundled fonts (fontsource, unicode-range chunks) so every platform renders the same.
+     Like Android's Type.kt: serif is the default, sans is the alternative. */
+  --font-sans: "Inter Variable", "Noto Sans SC Variable", ui-sans-serif, -apple-system, "Segoe UI",
+    "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-serif: "Noto Serif SC Variable", "Songti SC", Georgia, "Times New Roman", serif;
+  --font-body: var(--font-serif);
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 
   /* Palette sampled from the four-leaf-clover app icon:
@@ -4653,4 +4660,47 @@ details.settings-card[open] > summary {
 .pin-mark svg {
   width: 13px;
   height: 13px;
+}
+
+/* Reading font: serif (default, like Android) or sans, chosen in 外观.
+   Controls, lists and metadata stay in the sans stack, where serif is too thin at 11–13px. */
+.user-bubble,
+.assistant-body,
+.composer textarea,
+.topbar-title h1 {
+  font-family: var(--font-body);
+}
+
+/* Font switch in 外观 */
+.font-choice {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.font-choice button {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.font-choice button:first-child {
+  font-family: var(--font-serif);
+}
+
+.font-choice button:last-child {
+  font-family: var(--font-sans);
+}
+
+.font-choice button.is-active {
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
 }

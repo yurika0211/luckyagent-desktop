@@ -1,7 +1,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
+import '@fontsource-variable/inter';
+import '@fontsource-variable/noto-sans-sc';
+import '@fontsource-variable/noto-serif-sc';
 import 'katex/dist/katex.min.css';
+import { applyFont, loadFont } from './appearance';
 import './styles.css';
 
 // Resolve the initial theme before first paint to avoid a flash of the wrong palette.
@@ -17,6 +21,7 @@ function resolveInitialTheme(): 'light' | 'dark' {
 }
 
 document.documentElement.dataset.theme = resolveInitialTheme();
+applyFont(loadFont());
 
 const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement);
 root.render(

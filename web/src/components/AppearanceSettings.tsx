@@ -1,5 +1,15 @@
 import { ChangeEvent, useState } from 'react';
-import { AVATAR_MAX_EDGE, BACKGROUND_MAX_EDGE, MAX_DIM, type Appearance, importImage } from '../appearance';
+import {
+  AVATAR_MAX_EDGE,
+  BACKGROUND_MAX_EDGE,
+  MAX_DIM,
+  type Appearance,
+  type FontChoice,
+  applyFont,
+  importImage,
+  loadFont,
+  saveFont,
+} from '../appearance';
 
 interface AppearanceSettingsProps {
   value: Appearance;
@@ -19,6 +29,13 @@ export function BrandMark({ avatar, className }: { avatar: string; className: st
 export function AppearanceSettings({ value, onChange }: AppearanceSettingsProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [font, setFont] = useState<FontChoice>(loadFont);
+
+  function chooseFont(next: FontChoice) {
+    setFont(next);
+    saveFont(next);
+    applyFont(next);
+  }
 
   async function pick(event: ChangeEvent<HTMLInputElement>, field: 'avatar' | 'background') {
     const file = event.target.files?.[0];
@@ -41,7 +58,7 @@ export function AppearanceSettings({ value, onChange }: AppearanceSettingsProps)
       <div className="section-head">
         <div>
           <h3 id="appearance-heading">外观</h3>
-          <p className="settings-desc">头像和背景只保存在这个浏览器里，不会上传。</p>
+          <p className="settings-desc">头像、背景和字体只保存在这个浏览器里，不会上传。</p>
         </div>
       </div>
       <div className="settings-card appearance-card">
@@ -75,6 +92,28 @@ export function AppearanceSettings({ value, onChange }: AppearanceSettingsProps)
               {value.background ? (
                 <button className="text-button" type="button" onClick={() => onChange({ ...value, background: '' })}>恢复默认</button>
               ) : null}
+            </div>
+          </div>
+          <div className="appearance-row">
+            <span>字体</span>
+            <div className="segmented font-choice" role="radiogroup" aria-label="字体">
+              {(
+                [
+                  ['serif', '典雅衬线'],
+                  ['sans', '现代无衬线'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={font === id}
+                  className={font === id ? 'is-active' : ''}
+                  onClick={() => chooseFont(id)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
           {value.background ? (

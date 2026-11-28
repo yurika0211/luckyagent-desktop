@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clampDim, fitWithin, DEFAULT_DIM, MAX_DIM } from './appearance.ts';
+import { clampDim, fitWithin, parseFont, DEFAULT_DIM, MAX_DIM } from './appearance.ts';
 
 test('dim follows the Android range: 0–70, default 12', () => {
   assert.equal(clampDim(undefined), DEFAULT_DIM);
@@ -15,4 +15,10 @@ test('images shrink to the longest edge and never grow', () => {
   assert.deepEqual(fitWithin(4000, 3000, 1920), { width: 1920, height: 1440 });
   assert.deepEqual(fitWithin(1000, 4000, 256), { width: 64, height: 256 });
   assert.deepEqual(fitWithin(200, 100, 256), { width: 200, height: 100 });
+});
+
+test('font defaults to serif like Android; only "sans" switches', () => {
+  assert.equal(parseFont(''), 'serif');
+  assert.equal(parseFont('garbage'), 'serif');
+  assert.equal(parseFont('sans'), 'sans');
 });

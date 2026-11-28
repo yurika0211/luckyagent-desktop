@@ -69,3 +69,27 @@ export async function importImage(file: File, maxEdge: number): Promise<string> 
     bitmap.close();
   }
 }
+
+// Font style, as in Android's settings: 典雅衬线 (default) or 现代无衬线.
+export const FONT_KEY = 'lh-gui-font';
+export type FontChoice = 'serif' | 'sans';
+
+export function parseFont(value: unknown): FontChoice {
+  return value === 'sans' ? 'sans' : 'serif';
+}
+
+export function loadFont(): FontChoice {
+  return parseFont(read(FONT_KEY));
+}
+
+export function saveFont(choice: FontChoice) {
+  try {
+    localStorage.setItem(FONT_KEY, choice);
+  } catch {
+    /* storage blocked: the choice still applies to this page */
+  }
+}
+
+export function applyFont(choice: FontChoice) {
+  document.documentElement.dataset.font = choice;
+}
