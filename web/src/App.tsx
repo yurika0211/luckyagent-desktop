@@ -2319,6 +2319,17 @@ export function App() {
           ) : null}
         </div>
         <div className="composer-trailing">
+          {connected ? (
+            <ContextUsageButton
+              inspect={contextInspect}
+              loading={contextLoading}
+              error={contextError}
+              onClick={() => {
+                setContextOpen(true);
+                void refreshContext();
+              }}
+            />
+          ) : null}
           <button
             className="composer-model"
             type="button"
@@ -2654,23 +2665,6 @@ export function App() {
                 <span className="topbar-sub">{session || DEFAULT_SESSION}</span>
               ) : null}
             </div>
-          </div>
-          <div className="topbar-right">
-            {view === 'chat' && connected ? (
-              <ContextUsageButton
-                inspect={contextInspect}
-                loading={contextLoading}
-                error={contextError}
-                onClick={() => {
-                  setContextOpen(true);
-                  void refreshContext();
-                }}
-              />
-            ) : null}
-            <button className={`status-chip ${connectionTone}`} type="button" onClick={() => setConnectionOpen((prev) => !prev)}>
-              <span className="status-dot" />
-              <span>{connectionLabel}</span>
-            </button>
           </div>
         </header>
         {staleSnapshot ? <p className="stale-note main-stale-note">已加载内容不是最新状态。依赖服务的查询和写入已停用。</p> : null}

@@ -70,8 +70,8 @@
 
   --code-bg: #f0f3e7;
   --code-text: #494d3f;
-  --block-bg: #1e211a;
-  --block-text: #e8ebdc;
+  --block-bg: #f4f6ee;
+  --block-text: #2f3328;
 
   --line-strong: #cdd4bb;
 
@@ -4775,4 +4775,36 @@ details.settings-card[open] > summary {
 .app.wide .sidebar-tools {
   flex-direction: column;
   gap: 4px;
+}
+
+/* Main column fills the window so the top bar and wallpaper have no hard
+   edge; the thread and composer keep their own centered max width. */
+.main {
+  max-width: none;
+}
+
+/* Light code blocks on a light page; a hairline keeps them distinct. */
+.markdown-body pre {
+  border: 1px solid var(--line-soft);
+}
+
+/* With a wallpaper, the "思考了 N 步" row is a soft pill instead of a bare blur band. */
+.has-wallpaper .process-fold {
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+/* Context ring sits in the composer row, quiet like the model label. */
+.composer-trailing .context-chip {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.composer-trailing .context-chip:hover {
+  background: var(--hover);
+  color: var(--text-2);
 }
