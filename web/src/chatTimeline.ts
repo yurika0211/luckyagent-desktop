@@ -22,6 +22,8 @@ export type TimelineMessage = {
   round?: number;
   createdAt?: string;
   usage?: import('./messageMeta').TokenUsage;
+  /** OpenUI tree hung under this answer. */
+  openUi?: import('./openui').OpenUiTree;
   tool?: {
     name?: string;
     args?: string;

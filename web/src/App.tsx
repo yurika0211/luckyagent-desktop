@@ -24,6 +24,8 @@ import { Settings } from './components/Settings';
 import { BrowserPanel } from './components/BrowserPanel';
 import { SessionDialog } from './components/SessionDialog';
 import { EditorPanel } from './components/EditorPanel';
+import { OpenUiTree, type OpenUiChartError } from './components/OpenUiTree';
+import { asOpenUiTree, chartApplyErrorFor, historyOpenUi, isPresentUiResult, uiActionFrame, type OpenUiAction, type OpenUiTree as OpenUiTreeData } from './openui';
 import { ConnectionSettings } from './components/ConnectionSettings';
 import {
   activeEndpoint,
@@ -143,6 +145,8 @@ type Bubble = ChatMessage & {
   round?: number;
   /** False while the row is only the turn-status placeholder, before model text arrives. */
   reasoningHasContent?: boolean;
+  /** OpenUI tree the server sent (`ui_delta`) or stored (`present_ui`) for this answer. */
+  openUi?: OpenUiTreeData;
 };
 
 /**
@@ -654,11 +658,16 @@ function bubbleAttachments(items?: RuntimeAttachment[] | unknown): BubbleAttachm
 
 function historyToBubbles(history?: ProviderMessage[]): Bubble[] {
   const bubbles: Bubble[] = [];
-  for (const msg of history || []) {
+  const messages = history || [];
+  // `present_ui` carries a card tree, not work: hang it under the answer that
+  // follows and keep its call and result out of the step list.
+  const openUi = historyOpenUi(messages);
+  for (const [index, msg] of messages.entries()) {
     const role = normalizeBubbleRole(msg.role);
+    if (isPresentUiResult(msg, openUi.hiddenCallIds)) continue;
     const body = String(msg.content || '').trim();
     const reasoning = String(msg.reasoning_content || '').trim();
-    const calls = msg.tool_calls || [];
+    const calls = (msg.tool_calls || []).filter((call) => call.name !== 'present_ui');
     if (reasoning) {
       bubbles.push({
         id: makeId('history-reasoning'),
@@ -717,6 +726,7 @@ function historyToBubbles(history?: ProviderMessage[]): Bubble[] {
       attachments: bubbleAttachments(msg.attachments),
       createdAt: msg.created_at,
       usage: msg.usage,
+      openUi: openUi.trees.get(index),
     });
   }
   return bubbles;
@@ -874,6 +884,14 @@ export function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const assistantDraftRef = useRef('');
   const assistantBubbleRef = useRef<string | null>(null);
+  /** A tree that arrived before this turn's answer bubble existed. */
+  const pendingOpenUiRef = useRef<OpenUiTreeData | null>(null);
+  /** Which live answer bubble shows each tree id. */
+  const openUiHostRef = useRef(new Map<string, string>());
+  /** The chart Apply waiting for an answer: its action id and widget. */
+  const chartApplyRef = useRef<{ actionId: string; widgetId: string } | null>(null);
+  const [openUiSelection, setOpenUiSelection] = useState<Record<string, string>>({});
+  const [openUiChartError, setOpenUiChartError] = useState<OpenUiChartError | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1956,7 +1974,68 @@ export function App() {
     if (assistantBubbleRef.current) return assistantBubbleRef.current;
     const id = pushBubble('assistant', 'LuckyAgent', '', 'streaming');
     assistantBubbleRef.current = id;
+    const pending = pendingOpenUiRef.current;
+    if (pending) {
+      pendingOpenUiRef.current = null;
+      setBubbleTree(id, pending);
+    }
     return id;
+  }
+
+  function setBubbleTree(id: string, tree: OpenUiTreeData) {
+    openUiHostRef.current.set(tree.treeId, id);
+    setMessages((prev) => prev.map((item) => (item.id === id ? { ...item, openUi: tree } : item)));
+  }
+
+  /**
+   * A tree belongs to the answer being streamed, not to a card of its own.
+   * Before that answer exists it waits; a later frame for a tree already on
+   * screen replaces it where it hangs.
+   */
+  function attachOpenUi(tree: OpenUiTreeData) {
+    const host = assistantBubbleRef.current || openUiHostRef.current.get(tree.treeId);
+    if (host) setBubbleTree(host, tree);
+    else pendingOpenUiRef.current = tree;
+  }
+
+  function sendOpenUiFrame(action: OpenUiAction): boolean {
+    const socket = wsRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN || lhDisabled) return false;
+    const target = socketSessionRef.current || session.trim() || DEFAULT_SESSION;
+    socket.send(uiActionFrame(target, createChatRequestId(), action));
+    return true;
+  }
+
+  function sendOpenUiAction(treeId: string, widgetId: string, label: string): boolean {
+    if (!treeId || !widgetId) return false;
+    const previous = openUiSelection[treeId];
+    setOpenUiSelection((prev) => ({ ...prev, [treeId]: widgetId }));
+    const sent = sendOpenUiFrame({ tree_id: treeId, widget_id: widgetId, values: label ? { label } : {} });
+    if (!sent) {
+      setOpenUiSelection((prev) => {
+        const next = { ...prev };
+        if (previous === undefined) delete next[treeId];
+        else next[treeId] = previous;
+        return next;
+      });
+      pushActivity('error', '选项没有发出', '无法发送选项，请检查连接。');
+      return false;
+    }
+    pendingOpenUiRef.current = null;
+    pushActivity('socket', '已选择', label || widgetId);
+    return true;
+  }
+
+  function sendOpenUiChartApply(action: OpenUiAction): boolean {
+    if (!action.tree_id || !action.widget_id) return false;
+    if (!sendOpenUiFrame(action)) {
+      pushActivity('error', '图表参数没有发出', '无法发给模型，请检查连接。');
+      return false;
+    }
+    chartApplyRef.current = action.action_id ? { actionId: action.action_id, widgetId: action.widget_id } : null;
+    pendingOpenUiRef.current = null;
+    pushActivity('socket', '已应用图表参数', action.widget_id);
+    return true;
   }
 
   // Chunks arrive far faster than the screen refreshes. Accumulate into the
@@ -1980,6 +2059,13 @@ export function App() {
   function handleWsMessage(msg: WsPayload) {
     const payload = (msg.data || {}) as Record<string, unknown>;
     switch (msg.type) {
+      case 'ui_delta': {
+        if (msg.session_id && socketSessionRef.current && msg.session_id !== socketSessionRef.current) break;
+        const tree = asOpenUiTree(payload);
+        if (!tree || !tree.nodes.length) break;
+        attachOpenUi(tree);
+        break;
+      }
       case 'status': {
         const state = String(payload.state || 'status');
         const message = String(payload.message || '');
@@ -2019,6 +2105,8 @@ export function App() {
       }
       case 'tool_call': {
         const name = String(payload.name || 'tool');
+        // The tree reaches the page as `ui_delta`; the raw call is not a step.
+        if (name === 'present_ui') break;
         const stepId = String(payload.step_id || '');
         // `display` is the compact one-line label the drawer uses and it is
         // capped server-side; the step card wants the untruncated payload.
@@ -2049,6 +2137,7 @@ export function App() {
           }
           break;
         }
+        if (name === 'present_ui') break;
         const stepId = String(payload.step_id || '');
         // Same here: `output` carries the whole result, `display` is truncated
         // to ~160 characters for compact surfaces.
@@ -2079,6 +2168,7 @@ export function App() {
         const finalText = String(payload.full_response || assistantDraftRef.current || '').trim() || 'Done.';
         const finalId = ensureAssistantBubble();
         updateBubble(finalId, finalText, 'done', bubbleAttachments(payload.attachments));
+        chartApplyRef.current = null;
         void attachTurnUsage(finalId);
         assistantDraftRef.current = '';
         assistantBubbleRef.current = null;
@@ -2101,6 +2191,12 @@ export function App() {
         setProcessNotice('请求失败');
         const message = String(payload.message || 'unknown error');
         const code = String(payload.code || '');
+        const apply = chartApplyRef.current;
+        const requestId = String(payload.request_id || msg.parent_id || '') || undefined;
+        if (apply && chartApplyErrorFor(requestId, apply.actionId, message)) {
+          setOpenUiChartError((prev) => ({ widgetId: apply.widgetId, message, seq: (prev?.seq || 0) + 1 }));
+          chartApplyRef.current = null;
+        }
         const classified = classifyFailure({ errorCode: code });
         setFailureHint(classified.promptApiKey ? `${classified.class}：请修改客户端 API key` : classified.class);
         pushBubble('error', classified.class, message);
@@ -2272,6 +2368,7 @@ export function App() {
     setLiveSummary('');
     setProcessNotice('');
     assistantDraftRef.current = '';
+    pendingOpenUiRef.current = null;
     assistantBubbleRef.current = pushBubble('assistant', 'LuckyAgent', '', 'streaming');
     setSocketState('running');
     pushFeed('sent');
@@ -3325,6 +3422,17 @@ export function App() {
                           <BrandMark avatar={appearance.avatar} className="assistant-avatar" />
                           <div className="assistant-body">
                             {msg.body ? <Markdown source={msg.body || ''} /> : <span className="typing"><i /><i /><i /></span>}
+                            {msg.openUi?.nodes.length ? (
+                              <OpenUiTree
+                                tree={msg.openUi}
+                                interactive={!streaming}
+                                selectedWidgetId={openUiSelection[msg.openUi.treeId]}
+                                onAction={sendOpenUiAction}
+                                onChartApply={sendOpenUiChartApply}
+                                chartError={openUiChartError}
+                                resolveApiPath={attachmentURL}
+                              />
+                            ) : null}
                             {msg.attachments?.length ? (
                               <div className="message-attachments">
                                 {msg.attachments.map((att, index) => (
