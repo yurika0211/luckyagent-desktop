@@ -289,6 +289,22 @@ function IconCheck() {
   );
 }
 
+function IconExpandLeft() {
+  return (
+    <svg {...stroke}>
+      <path d="M11 6 5 12l6 6M19 6l-6 6 6 6" />
+    </svg>
+  );
+}
+
+function IconCollapseRight() {
+  return (
+    <svg {...stroke}>
+      <path d="m5 6 6 6-6 6M13 6l6 6-6 6" />
+    </svg>
+  );
+}
+
 function IconClose() {
   return (
     <svg {...stroke}>
@@ -709,6 +725,7 @@ export function App() {
   // Latest error, shown once above the composer instead of in a debug panel.
   const [errorNotice, setErrorNotice] = useState<{ title: string; body: string } | null>(null);
   const [thinkingOpen, setThinkingOpen] = useState<TimelineItem | null>(null);
+  const [thinkingWide, setThinkingWide] = useState(false);
   const [liveSummary, setLiveSummary] = useState('');
   const [processNotice, setProcessNotice] = useState('');
   const [connectionOpen, setConnectionOpen] = useState(false);
@@ -2172,6 +2189,8 @@ export function App() {
     : socketState === 'connecting' ? '连接中' : staleSnapshot ? '已断开' : socketState === 'error' ? (failureHint || '出错') : '离线';
   const connectionTone = connected ? 'ok' : socketState === 'error' ? 'err' : 'idle';
   const chatTimeline = useMemo(() => buildChatTimeline(messages), [messages]);
+  // Follow the live item so a running turn keeps updating in the side pane.
+  const thinkingItem = thinkingOpen ? chatTimeline.find((item) => item.id === thinkingOpen.id) ?? thinkingOpen : null;
   const latestProcessId = [...chatTimeline].reverse().find((item) => item.kind === 'process')?.id;
 
   const composerBox = (
@@ -2396,7 +2415,19 @@ export function App() {
         navOverlay ? 'nav-open' : '',
         appearance.background ? 'has-wallpaper' : '',
       ].filter(Boolean).join(' ')}
-      style={appearance.background ? ({ '--wallpaper': `url(${appearance.background})`, '--wallpaper-dim': `${appearance.dim}%` } as CSSProperties) : undefined}
+      style={
+        appearance.background
+          ? ({
+              '--wallpaper': `url(${appearance.background})`,
+              '--wallpaper-dim': `${appearance.dim}%`,
+              '--op-composer': `${appearance.opacity.composer}%`,
+              '--op-bubble': `${appearance.opacity.bubble}%`,
+              '--op-chrome': `${appearance.opacity.chrome}%`,
+              '--op-card': `${appearance.opacity.card}%`,
+              '--op-drawer': `${appearance.opacity.drawer}%`,
+            } as CSSProperties)
+          : undefined
+      }
     >
       <aside className="sidebar" aria-label="导航" aria-hidden={!layout.rail && !navOverlay}>
         <div className="sidebar-head">
@@ -2953,40 +2984,6 @@ export function App() {
                   })}
                 </div>
               )}
-              {thinkingOpen && thinkingOpen.kind === 'process' ? (
-                <div className="thinking-sheet" role="dialog" aria-label="思考过程">
-                  <div className="thinking-head">
-                    <strong>{thinkingPanelTitle(thinkingOpen.steps)}</strong>
-                    <button className="icon-button" type="button" title="关闭" onClick={() => setThinkingOpen(null)}>
-                      <IconClose />
-                    </button>
-                  </div>
-                  <div className="thinking-body">
-                    {thinkingOpen.steps.map((step) => {
-                      if (step.role === 'reasoning') {
-                        return (
-                          <div className="thinking-step" key={step.id}>
-                            {step.round && step.round > 1 ? <div className="thinking-round">第 {step.round} 轮</div> : null}
-                            <Markdown source={step.body || ''} />
-                          </div>
-                        );
-                      }
-                      const tool = step.tool;
-                      const state = !tool?.done ? 'running' : tool?.success === false ? 'failed' : 'done';
-                      return (
-                        <details className="thinking-step tool-step" key={step.id}>
-                          <summary>
-                            <span>{tool?.name || step.title || '工具'}</span>
-                            <span className={`step-state ${state}`}>{state === 'running' ? '运行中' : state === 'failed' ? '失败' : '完成'}</span>
-                          </summary>
-                          {tool?.args ? <pre>{tool.args}</pre> : null}
-                          {tool?.output ? <pre>{tool.output}</pre> : null}
-                        </details>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
             </div>
 
             <div className="composer-dock">
@@ -3096,6 +3093,51 @@ export function App() {
           </div>
         )}
       </main>
+          {view === 'chat' && thinkingItem && thinkingItem.kind === 'process' ? (
+            <aside className={`thinking-pane ${thinkingWide ? 'is-wide' : ''}`} aria-label="思考过程">
+              <div className="thinking-head">
+                <strong>{thinkingPanelTitle(thinkingItem.steps)}</strong>
+                <span className="pane-head-actions">
+                  <button
+                    className="icon-button"
+                    type="button"
+                    title={thinkingWide ? '收窄' : '展开'}
+                    aria-pressed={thinkingWide}
+                    onClick={() => setThinkingWide((prev) => !prev)}
+                  >
+                    {thinkingWide ? <IconCollapseRight /> : <IconExpandLeft />}
+                  </button>
+                  <button className="icon-button" type="button" title="关闭" onClick={() => setThinkingOpen(null)}>
+                    <IconClose />
+                  </button>
+                </span>
+              </div>
+              <div className="thinking-body">
+                {thinkingItem.steps.map((step) => {
+                  if (step.role === 'reasoning') {
+                    return (
+                      <div className="thinking-step" key={step.id}>
+                        {step.round && step.round > 1 ? <div className="thinking-round">第 {step.round} 轮</div> : null}
+                        <Markdown source={step.body || ''} />
+                      </div>
+                    );
+                  }
+                  const tool = step.tool;
+                  const state = !tool?.done ? 'running' : tool?.success === false ? 'failed' : 'done';
+                  return (
+                    <details className="thinking-step tool-step" key={step.id}>
+                      <summary>
+                        <span>{tool?.name || step.title || '工具'}</span>
+                        <span className={`step-state ${state}`}>{state === 'running' ? '运行中' : state === 'failed' ? '失败' : '完成'}</span>
+                      </summary>
+                      {tool?.args ? <pre>{tool.args}</pre> : null}
+                      {tool?.output ? <pre>{tool.output}</pre> : null}
+                    </details>
+                  );
+                })}
+              </div>
+            </aside>
+          ) : null}
 
       {lightbox ? (
         <div className="lightbox" role="dialog" aria-modal="true" aria-label={lightbox.alt} onClick={() => setLightbox(null)}>

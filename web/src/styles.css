@@ -1606,19 +1606,53 @@ img.is-avatar {
   line-height: 1;
 }
 
-.thinking-sheet {
-  position: absolute;
-  right: 16px;
-  bottom: 92px;
-  z-index: 20;
-  width: min(420px, calc(100% - 32px));
-  max-height: min(560px, 70%);
+/* Thinking process opens as a right-hand pane beside the chat, like the
+   session pane on the left. 展开 widens it for long tool output. */
+.thinking-pane {
+  flex: 0 0 380px;
+  width: 380px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
+  border-left: 1px solid var(--line-soft);
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  transition: flex-basis 180ms var(--ease), width 180ms var(--ease);
+}
+
+.thinking-pane.is-wide {
+  flex-basis: min(640px, 50vw);
+  width: min(640px, 50vw);
+}
+
+.thinking-pane .thinking-head {
+  min-height: 56px;
+}
+
+.thinking-pane .thinking-head strong {
+  font-size: 14px;
+}
+
+.thinking-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Narrow windows: the pane slides over the chat instead of squeezing it. */
+@media (max-width: 1099px) {
+  .thinking-pane,
+  .thinking-pane.is-wide {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 38;
+    width: min(100%, 420px);
+    box-shadow: var(--shadow);
+  }
+
+  .thinking-pane.is-wide {
+    width: 100%;
+  }
 }
 
 .thinking-head,
@@ -4807,4 +4841,62 @@ details.settings-card[open] > summary {
 .composer-trailing .context-chip:hover {
   background: var(--hover);
   color: var(--text-2);
+}
+
+/* Android 组件透明度: each surface over the wallpaper uses its own opacity. */
+.has-wallpaper .sidebar,
+.has-wallpaper .session-pane {
+  background: color-mix(in srgb, var(--bg-side) var(--op-drawer, 90%), transparent);
+}
+
+.has-wallpaper .topbar {
+  background: color-mix(in srgb, var(--bg) var(--op-chrome, 62%), transparent);
+}
+
+.has-wallpaper .composer {
+  background: color-mix(in srgb, var(--surface) var(--op-composer, 78%), transparent);
+  backdrop-filter: blur(14px);
+}
+
+.has-wallpaper .assistant-body {
+  background: color-mix(in srgb, var(--surface) var(--op-bubble, 92%), transparent);
+}
+
+.has-wallpaper .user-bubble {
+  background: color-mix(in srgb, var(--user-bubble) var(--op-bubble, 92%), transparent);
+  backdrop-filter: blur(10px);
+}
+
+.has-wallpaper .process-fold,
+.has-wallpaper .thinking-pane {
+  background: color-mix(in srgb, var(--surface) var(--op-card, 82%), transparent);
+  backdrop-filter: blur(14px);
+}
+
+.appearance-opacity {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.appearance-opacity-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.appearance-opacity-head small {
+  flex: 1 1 auto;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+/* Line up every slider in 外观 regardless of label length. */
+.appearance-dim > span {
+  flex: 0 0 76px;
+  font-variant-numeric: tabular-nums;
 }

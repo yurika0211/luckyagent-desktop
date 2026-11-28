@@ -3,6 +3,8 @@ import {
   AVATAR_MAX_EDGE,
   BACKGROUND_MAX_EDGE,
   MAX_DIM,
+  DEFAULT_OPACITY,
+  OPACITY_LABELS,
   type Appearance,
   type FontChoice,
   applyFont,
@@ -128,6 +130,31 @@ export function AppearanceSettings({ value, onChange }: AppearanceSettingsProps)
               />
             </label>
           ) : null}
+          <div className="appearance-opacity">
+            <div className="appearance-opacity-head">
+              <span>组件透明度</span>
+              <small>0 全透明，100 不透明。设置了聊天背景才看得出来。</small>
+              <button
+                className="text-button"
+                type="button"
+                onClick={() => onChange({ ...value, opacity: { ...DEFAULT_OPACITY } })}
+              >
+                恢复默认
+              </button>
+            </div>
+            {OPACITY_LABELS.map(([key, label]) => (
+              <label className="appearance-dim" key={key}>
+                <span>{label} {value.opacity[key]}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={value.opacity[key]}
+                  onChange={(event) => onChange({ ...value, opacity: { ...value.opacity, [key]: Number(event.target.value) } })}
+                />
+              </label>
+            ))}
+          </div>
           {error ? <p className="error-text" role="alert">{error}</p> : null}
         </div>
       </div>

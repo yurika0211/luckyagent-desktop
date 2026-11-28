@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clampDim, fitWithin, parseFont, DEFAULT_DIM, MAX_DIM } from './appearance.ts';
+import { clampDim, fitWithin, parseFont, parseOpacity, DEFAULT_OPACITY, DEFAULT_DIM, MAX_DIM } from './appearance.ts';
 
 test('dim follows the Android range: 0–70, default 12', () => {
   assert.equal(clampDim(undefined), DEFAULT_DIM);
@@ -21,4 +21,15 @@ test('font defaults to serif like Android; only "sans" switches', () => {
   assert.equal(parseFont(''), 'serif');
   assert.equal(parseFont('garbage'), 'serif');
   assert.equal(parseFont('sans'), 'sans');
+});
+
+test('opacity uses Android defaults and clamps stored values', () => {
+  assert.deepEqual(parseOpacity(''), DEFAULT_OPACITY);
+  assert.deepEqual(parseOpacity('not json'), DEFAULT_OPACITY);
+  const got = parseOpacity('{"chrome":30,"card":150,"drawer":-4,"bubble":"x"}');
+  assert.equal(got.chrome, 30);
+  assert.equal(got.card, 100);
+  assert.equal(got.drawer, 0);
+  assert.equal(got.bubble, DEFAULT_OPACITY.bubble);
+  assert.equal(got.composer, DEFAULT_OPACITY.composer);
 });

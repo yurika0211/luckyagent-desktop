@@ -11,7 +11,37 @@ export const BACKGROUND_MAX_EDGE = 1920;
 export const DEFAULT_DIM = 12;
 export const MAX_DIM = 70;
 
-export type Appearance = { avatar: string; background: string; dim: number };
+export const OPACITY_KEY = 'lh-gui-opacity';
+
+/** Android SettingsRepository defaults: 0 is fully transparent, 100 opaque. */
+export const DEFAULT_OPACITY = { composer: 78, bubble: 92, chrome: 62, card: 82, drawer: 90 } as const;
+export type SurfaceOpacity = { -readonly [K in keyof typeof DEFAULT_OPACITY]: number };
+export const OPACITY_LABELS: [keyof SurfaceOpacity, string][] = [
+  ['composer', '输入条'],
+  ['bubble', '消息气泡'],
+  ['chrome', '顶栏'],
+  ['card', '卡片'],
+  ['drawer', '侧栏'],
+];
+
+export type Appearance = { avatar: string; background: string; dim: number; opacity: SurfaceOpacity };
+
+/** Read stored opacities; anything missing or invalid falls back to the Android default. */
+export function parseOpacity(raw: string): SurfaceOpacity {
+  let stored: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(raw || '{}');
+    if (parsed && typeof parsed === 'object') stored = parsed as Record<string, unknown>;
+  } catch {
+    /* fall back to defaults */
+  }
+  const out = { ...DEFAULT_OPACITY } as SurfaceOpacity;
+  for (const key of Object.keys(DEFAULT_OPACITY) as (keyof SurfaceOpacity)[]) {
+    const n = Number(stored[key]);
+    if (typeof stored[key] === 'number' && Number.isFinite(n)) out[key] = Math.min(100, Math.max(0, Math.round(n)));
+  }
+  return out;
+}
 
 /** Same range as Android: 0–70, default 12 when unset or unreadable. */
 export function clampDim(value: unknown): number {
@@ -38,7 +68,12 @@ function read(key: string): string {
 
 export function loadAppearance(): Appearance {
   const dimRaw = read(BACKGROUND_DIM_KEY);
-  return { avatar: read(AVATAR_KEY), background: read(BACKGROUND_KEY), dim: dimRaw ? clampDim(dimRaw) : DEFAULT_DIM };
+  return {
+    avatar: read(AVATAR_KEY),
+    background: read(BACKGROUND_KEY),
+    dim: dimRaw ? clampDim(dimRaw) : DEFAULT_DIM,
+    opacity: parseOpacity(read(OPACITY_KEY)),
+  };
 }
 
 /** Throws when storage is full or blocked so the caller can tell the user. */
@@ -50,6 +85,7 @@ export function saveAppearance(next: Appearance) {
   put(AVATAR_KEY, next.avatar);
   put(BACKGROUND_KEY, next.background);
   put(BACKGROUND_DIM_KEY, String(clampDim(next.dim)));
+  put(OPACITY_KEY, JSON.stringify(next.opacity));
 }
 
 /** Decode a picked file and return a scaled JPEG data URL. Browser only. */
