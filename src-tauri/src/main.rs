@@ -9,6 +9,8 @@ use std::time::Duration;
 use lh_host::secret_store::{write_and_read_back, SecretStore, SessionSecret};
 use lh_host::{try_lock_instance, InstanceLock, LaunchClaim, ProcessEnv, Session, SessionKind};
 use luckyagent_desktop::remote_bridge;
+
+mod native_browser;
 use luckyagent_desktop::remote_bridge::BridgeSlot;
 use serde::Deserialize;
 use tauri::{Manager, RunEvent, WebviewWindow};
@@ -47,7 +49,14 @@ fn main() {
     };
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![save_desktop_key, restart_desktop_lh])
+        .invoke_handler(tauri::generate_handler![
+            save_desktop_key,
+            restart_desktop_lh,
+            browser_native_show,
+            browser_native_bounds,
+            browser_native_hide,
+            browser_native_nav
+        ])
         .on_page_load(|webview, payload| {
             let Some(window) = webview.app_handle().get_webview_window(webview.label()) else {
                 return;
@@ -57,6 +66,7 @@ fn main() {
                 // Started runs before that script, so the bridge has to land
                 // on Finished and the page has to read it again.
                 inject_bridge(&window);
+                inject_native_browser(&window);
                 let _ = window.eval("window.dispatchEvent(new Event('lucky-desktop-ready'))");
                 let win = window.clone();
                 let _ = window.eval_with_callback(
@@ -317,6 +327,78 @@ fn restart_desktop_lh(state: tauri::State<'_, HostState>) -> bool {
     };
     lh_host::replace_owned(session).is_ok()
 }
+
+/// Runs `work` on the GTK main thread and waits for its result. Inline when
+/// already there (Tauri handles that case directly), so this cannot deadlock.
+fn on_main<R: tauri::Runtime, T: Send + 'static>(
+    window: &WebviewWindow<R>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(work());
+        })
+        .ok()?;
+    rx.recv().ok()
+}
+
+/// Shows the native browser view over the pane body. `url` = None keeps the page.
+#[tauri::command]
+fn browser_native_show(
+    window: WebviewWindow,
+    url: Option<String>,
+    bounds: native_browser::Bounds,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("not allowed".into());
+    }
+    let data_dir = window
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("browser");
+    let win = window.clone();
+    on_main(&window, move || native_browser::show(&win, data_dir, url, bounds))
+        .unwrap_or_else(|| Err("main thread unavailable".into()))
+}
+
+#[tauri::command]
+fn browser_native_bounds(window: WebviewWindow, bounds: native_browser::Bounds) {
+    let _ = window.run_on_main_thread(move || native_browser::set_bounds(bounds));
+}
+
+#[tauri::command]
+fn browser_native_hide(window: WebviewWindow) {
+    let _ = window.run_on_main_thread(native_browser::hide);
+}
+
+#[tauri::command]
+fn browser_native_nav(window: WebviewWindow, action: String) {
+    let win = window.clone();
+    let _ = window.run_on_main_thread(move || native_browser::navigate(&win, &action));
+}
+
+/// window.luckyNativeBrowser, present only where the shell can draw the view.
+fn inject_native_browser<R: tauri::Runtime>(window: &WebviewWindow<R>) {
+    if !native_browser::SUPPORTED {
+        return;
+    }
+    let _ = window.eval(NATIVE_BROWSER_JS);
+}
+
+const NATIVE_BROWSER_JS: &str = "(function () {
+  var t = window.__TAURI__;
+  if (!t || !t.core || !t.core.invoke) return;
+  var call = function (cmd, args) { return t.core.invoke(cmd, args || {}); };
+  window.luckyNativeBrowser = {
+    show: function (url, bounds) { return call('browser_native_show', { url: url || null, bounds: bounds }); },
+    setBounds: function (bounds) { return call('browser_native_bounds', { bounds: bounds }); },
+    hide: function () { return call('browser_native_hide'); },
+    nav: function (action) { return call('browser_native_nav', { action: action }); }
+  };
+  window.dispatchEvent(new Event('lucky-native-browser-ready'));
+})();";
 
 fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {
     let Some(state) = window.try_state::<HostState>() else {

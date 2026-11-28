@@ -14,6 +14,11 @@ serde_json = "1"
 tauri = { version = "2.12.5", features = ["custom-protocol"] }
 webpki-roots = "0.26"
 
+# Same versions Tauri/wry already link; used for the native browser view.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+webkit2gtk = { version = "2.0", features = ["v2_40"] }
+
 [build-dependencies]
 tauri-build = { version = "2.7.4", features = [] }
 

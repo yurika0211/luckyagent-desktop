@@ -17,7 +17,19 @@ declare global {
     windowControl?: (action: 'close' | 'minimize' | 'maximize') => Promise<boolean>;
   }
 
+  type NativeBrowserBounds = { x: number; y: number; width: number; height: number };
+  /** Desktop shell's native page view, drawn over the browser pane body. */
+  interface LuckyNativeBrowser {
+    show: (url: string | null, bounds: NativeBrowserBounds) => Promise<void>;
+    setBounds: (bounds: NativeBrowserBounds) => Promise<void>;
+    hide: () => Promise<void>;
+    nav: (action: 'back' | 'forward' | 'reload' | 'stop') => Promise<void>;
+  }
+  /** Detail of the 'lucky-browser-state' event the shell sends on navigation. */
+  type NativeBrowserState = { url: string; title: string; loading: boolean; can_back: boolean; can_forward: boolean };
+
   interface Window {
     luckyDesktop?: LuckyDesktopBridge;
+    luckyNativeBrowser?: LuckyNativeBrowser;
   }
 }

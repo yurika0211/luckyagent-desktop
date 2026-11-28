@@ -1742,6 +1742,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "luckyagent-desktop"
 version = "0.1.0"
 dependencies = [
+ "gtk",
  "lh-host",
  "rustls",
  "serde",
@@ -1749,6 +1750,7 @@ dependencies = [
  "sha1",
  "tauri",
  "tauri-build",
+ "webkit2gtk",
  "webpki-roots 0.26.11",
 ]
 
