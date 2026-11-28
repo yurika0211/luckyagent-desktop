@@ -337,9 +337,10 @@ svg {
   display: grid;
   place-items: center;
   flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
+  /* Android rail BrandMark: 42dp, 14dp corners. */
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
   background: var(--accent);
   color: var(--bg);
   font-size: 20px;
