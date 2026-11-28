@@ -92,7 +92,7 @@
   --focus-ring: 0 0 0 3px var(--accent-soft);
 
   --sidebar-w: 272px;
-  --rail-w: 88px;
+  --rail-w: 64px;
   --session-pane-w: 304px;
   --content-max-w: 1440px;
   --column: 46rem;
@@ -4703,4 +4703,76 @@ details.settings-card[open] > summary {
   color: var(--text);
   font-weight: 600;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+/* Icon-only rail: labels live in the button tooltip, groups are hairlines. */
+.app.wide .sidebar {
+  padding: 14px 0 12px;
+  align-items: center;
+}
+
+.app.wide .sidebar > .sidebar-head {
+  padding: 0 0 14px;
+}
+
+.app.wide .brand-mark:not(img),
+.app.wide .brand-mark.is-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  font-size: 17px;
+}
+
+.app.wide .brand-mark.is-avatar {
+  border-radius: 50%;
+}
+
+.app.wide .nav {
+  align-items: center;
+  gap: 4px;
+}
+
+.app.wide .nav-item {
+  position: relative;
+  padding: 0;
+}
+
+.app.wide .nav-item .nav-icon {
+  width: 40px;
+  height: 36px;
+  border-radius: 12px;
+}
+
+.app.wide .nav-item svg {
+  width: 18px;
+  height: 18px;
+}
+
+.app.wide .nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.app.wide .nav-group {
+  width: 24px;
+  height: 1px;
+  margin: 8px 0;
+  overflow: hidden;
+  background: var(--line);
+  color: transparent;
+  font-size: 0;
+}
+
+.app.wide .sidebar-foot {
+  align-items: center;
+  gap: 4px;
+}
+
+.app.wide .sidebar-tools {
+  flex-direction: column;
+  gap: 4px;
 }
