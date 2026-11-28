@@ -18,6 +18,10 @@ import {
   decideRetry,
   lhWritesEnabled,
   onDisconnect,
+  isStalled,
+  nextReplayCursor,
+  reconnectFrame,
+  STALL_AFTER_MS,
 } from './connectionPolicy.ts';
 
 test('unsent input survives disconnect and retry is offered', () => {
@@ -176,4 +180,16 @@ test('reconnect delay matches android and auth status is not a transport error',
   assert.equal(isAuthFailure(403), true);
   assert.equal(isAuthFailure(undefined), false);
   assert.equal(isAuthFailure(500), false);
+});
+
+test('heartbeat stall and replay cursor', () => {
+  assert.equal(isStalled(0, STALL_AFTER_MS), false);
+  assert.equal(isStalled(0, STALL_AFTER_MS + 1), true);
+  let cursor = nextReplayCursor(null, 's1', { id: 'pong-1' });
+  assert.equal(cursor, null);
+  cursor = nextReplayCursor(cursor, 's1', { id: 'e1', run_id: 'r1' });
+  assert.deepEqual(cursor, { session: 's1', id: 'e1' });
+  assert.equal(nextReplayCursor(cursor, 's1', { id: '', run_id: 'r1' }), cursor);
+  assert.equal(reconnectFrame('s2', cursor), null);
+  assert.deepEqual(JSON.parse(reconnectFrame('s1', cursor) || ''), { type: 'reconnect', session_id: 's1', data: { last_message_id: 'e1' } });
 });

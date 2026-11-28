@@ -324,3 +324,36 @@ export function decideRetry(sentFrames: string[]): RetryDecision {
 export function beginRetry(inflight: boolean): { start: boolean } {
   return { start: !inflight };
 }
+
+/**
+ * App-level keepalive. Browsers never see WebSocket ping frames, so the page
+ * sends `{type:"ping"}` and the hub answers `pong`. A socket that stays silent
+ * past STALL_AFTER_MS is half dead (common behind a tunnel) and gets replaced.
+ */
+export const HEARTBEAT_MS = 15_000;
+export const STALL_AFTER_MS = 45_000;
+
+export function isStalled(lastInboundAt: number, now: number): boolean {
+  return now - lastInboundAt > STALL_AFTER_MS;
+}
+
+export type ReplayCursor = { session: string; id: string };
+
+/**
+ * Only persisted run events (they carry run_id) can be a replay cursor; pong and
+ * reconnect status frames are not in the run store, so the hub would not find them.
+ */
+export function nextReplayCursor(
+  current: ReplayCursor | null,
+  session: string,
+  msg: { id?: string; run_id?: string },
+): ReplayCursor | null {
+  if (!msg.id || !msg.run_id) return current;
+  return { session, id: msg.id };
+}
+
+/** The hub replays events after the cursor. Only sent when the cursor is for this session. */
+export function reconnectFrame(session: string, cursor: ReplayCursor | null): string | null {
+  if (!cursor || cursor.session !== session) return null;
+  return JSON.stringify({ type: 'reconnect', session_id: session, data: { last_message_id: cursor.id } });
+}

@@ -94,6 +94,11 @@ import {
   deriveWsUrl,
   isAuthFailure,
   reconnectDelayMs,
+  HEARTBEAT_MS,
+  isStalled,
+  nextReplayCursor,
+  reconnectFrame,
+  type ReplayCursor,
   waitForBridge,
   classifyFailure,
   needsRemoteBridge,
@@ -756,6 +761,9 @@ export function App() {
   const [settingsEpoch, setSettingsEpoch] = useState(0);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef(0);
+  const heartbeatTimerRef = useRef(0);
+  const lastInboundAtRef = useRef(0);
+  const replayCursorRef = useRef<ReplayCursor | null>(null);
   const appliedConnectionRef = useRef({ apiBase: '', apiKey: '', useBearer: true, wsUrl: '' });
   const apiBaseTouchedRef = useRef(Boolean(readStored(API_BASE_STORAGE_KEY)));
   const userDisconnectedRef = useRef(false);
@@ -1688,11 +1696,35 @@ export function App() {
       setSocketState('connected');
       pushActivity('socket', '已连接', `${target} · ${connectionActivity(socketHref, nextConnection.apiKey)}`);
       pushFeed(`connected ${target}`);
+      // Ask the hub for run events missed while the socket was down.
+      const replay = reconnectFrame(target, replayCursorRef.current);
+      if (replay) {
+        socket.send(replay);
+        pushFeed('reconnect: replay requested');
+      }
+      lastInboundAtRef.current = Date.now();
+      window.clearInterval(heartbeatTimerRef.current);
+      heartbeatTimerRef.current = window.setInterval(() => {
+        if (wsRef.current !== socket || connectionGenRef.current !== generation) {
+          window.clearInterval(heartbeatTimerRef.current);
+          return;
+        }
+        if (isStalled(lastInboundAtRef.current, Date.now())) {
+          window.clearInterval(heartbeatTimerRef.current);
+          pushActivity('error', '连接卡住了', '很久没收到服务端消息，正在重新连接');
+          reconnect(target);
+          return;
+        }
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'ping', session_id: target }));
+      }, HEARTBEAT_MS);
       // The session list and dashboard refetch in the `connected` effect, which sees fresh state.
     });
 
     socket.addEventListener('close', () => {
-      if (wsRef.current === socket) wsRef.current = null;
+      if (wsRef.current === socket) {
+        wsRef.current = null;
+        window.clearInterval(heartbeatTimerRef.current);
+      }
       if (connectionGenRef.current !== generation) return;
       const view = onDisconnect({
         composer,
@@ -1739,6 +1771,8 @@ export function App() {
         pushActivity('error', '消息解析失败', String(event.data));
         return;
       }
+      lastInboundAtRef.current = Date.now();
+      replayCursorRef.current = nextReplayCursor(replayCursorRef.current, target, payload);
       handleWsMessage(payload);
     });
   }
@@ -1837,6 +1871,7 @@ export function App() {
 
   function disconnect(log = true) {
     if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+    window.clearInterval(heartbeatTimerRef.current);
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
@@ -1934,7 +1969,8 @@ export function App() {
       case 'status': {
         const state = String(payload.state || 'status');
         const message = String(payload.message || '');
-        setSocketState(state === 'idle' ? 'connected' : state === 'error' ? 'error' : 'running');
+        // "connected" (hub greeting or reconnect ack) says nothing about a run; keep the current state.
+        if (state !== 'connected') setSocketState(state === 'idle' ? 'connected' : state === 'error' ? 'error' : 'running');
         pushFeed(message ? `${state}: ${message}` : state);
         if (message || state === 'error') pushActivity(state === 'error' ? 'error' : 'status', state, message || '状态变了');
         break;
@@ -2061,7 +2097,7 @@ export function App() {
         break;
       }
       case 'pong':
-        pushFeed('pong');
+        // Heartbeat answer; lastInboundAt already moved. Kept out of the feed every 15s.
         break;
       default:
         pushActivity('status', msg.type, preview(payload));

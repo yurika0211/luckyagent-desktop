@@ -380,6 +380,7 @@ export type SessionToolTrace = {
 export type WsPayload = {
   type: string;
   id?: string;
+  run_id?: string;
   parent_id?: string;
   session_id?: string;
   timestamp?: string;
