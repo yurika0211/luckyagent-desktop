@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CronJob, CronListResponse } from '../types';
 import { errorFrom, formatStamp, type FetchRuntime, type PushActivity } from '../api';
+import { cronExecutions, type CronExecution } from '../lhApi';
 
 type CronProps = {
   fetchRuntime: FetchRuntime;
@@ -20,6 +21,27 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
   const [schedule, setSchedule] = useState('每天 09:00');
   const [command, setCommand] = useState('');
   const [description, setDescription] = useState('');
+  const [historyOpen, setHistoryOpen] = useState('');
+  const [history, setHistory] = useState<CronExecution[] | null>(null);
+  const [historyError, setHistoryError] = useState('');
+
+  // Android CronDetail: GET /v1/cron/results/tasks/{id}/executions.
+  async function toggleHistory(id: string) {
+    if (historyOpen === id) {
+      setHistoryOpen('');
+      return;
+    }
+    setHistoryOpen(id);
+    setHistory(null);
+    setHistoryError('');
+    try {
+      const payload = await cronExecutions(fetchRuntime, id);
+      setHistory(payload.executions || []);
+    } catch (err) {
+      setHistory([]);
+      setHistoryError(String(err));
+    }
+  }
 
   async function loadJobs() {
     setLoading(true);
@@ -207,6 +229,9 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
                   >
                     {paused ? '恢复' : '暂停'}
                   </button>
+                  <button className="ghost" type="button" onClick={() => void toggleHistory(job.id)}>
+                    {historyOpen === job.id ? '收起记录' : '执行记录'}
+                  </button>
                   {deleting ? (
                     <>
                       <button className="ghost" type="button" disabled={Boolean(busy)} onClick={() => void remove(job.id)}>
@@ -222,6 +247,22 @@ export function Cron({ fetchRuntime, pushActivity, sessionId }: CronProps) {
                     </button>
                   )}
                 </div>
+                {historyOpen === job.id ? (
+                  <div className="task-detail">
+                    {history === null ? <p className="muted">正在读取执行记录…</p> : null}
+                    {historyError ? <p className="error-text">{historyError}</p> : null}
+                    {history && !history.length && !historyError ? <p className="muted">还没有执行记录</p> : null}
+                    <ol className="task-events">
+                      {(history || []).map((run, index) => (
+                        <li key={run.id || index}>
+                          <small className="muted">{formatStamp(run.started_at || run.scheduled_at)}</small> <strong>{run.status || 'unknown'}</strong>
+                          {run.error ? <div className="error-text">{run.error}</div> : null}
+                          {run.result ? <pre className="runtime-preview">{run.result}</pre> : null}
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                ) : null}
               </div>
             </article>
           );

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   ActivityNote,
   ChatMessage,
@@ -20,6 +20,7 @@ import type {
 import { Markdown } from './components/Markdown';
 import { Gateways } from './components/Gateways';
 import { Settings } from './components/Settings';
+import { RuntimeConfig } from './components/RuntimeConfig';
 import { Trajectory } from './components/Trajectory';
 import { MemoryGraph } from './components/MemoryGraph';
 import { Skills } from './components/Skills';
@@ -27,12 +28,75 @@ import { Cron } from './components/Cron';
 import { Plugins } from './components/Plugins';
 import { Tasks } from './components/Tasks';
 import { Background } from './components/Background';
+import { ModelSwitch } from './components/ModelSwitch';
+import { ContextPanel, ContextUsageButton } from './components/ContextPanel';
+import {
+  ackCronDelivery,
+  compactSession,
+  expandDraft,
+  getModelEffort,
+  getSoul,
+  inspectContext,
+  listApprovals,
+  listModels,
+  pendingCronResults,
+  registerCronDevice,
+  resolveApproval,
+  type ContextInspect,
+  type PendingApproval,
+} from './lhApi';
+import { compactResultLine, personaName } from './chatExtras';
 import {
   FILE_ACCEPT,
   classifyDroppedFiles,
   formatDropRejections,
   hasFilePayload,
 } from './fileAccept';
+import { buildChatOutboundFrame, createChatRequestId } from './chatOutbound';
+import {
+  approvalFrame,
+  buildOutboundMessage,
+  composerAfterLuckyCommand,
+  luckyComposerActions,
+  modelEffortRequest,
+  nextThinkingEffort,
+  quoteFromBubble,
+  restartPrompt,
+  restartRequest,
+  showsLuckyComposer,
+  voiceInputAvailable,
+  type MessageQuote,
+  type RestartRight,
+} from './surfaceOps';
+import {
+  applySnapshotRefresh,
+  beginRetry,
+  authHeader,
+  browserDevSocket,
+  checkLoopbackAddress,
+  checkServiceAddress,
+  connectionActivity,
+  connectionForHost,
+  deriveWsUrl,
+  isAuthFailure,
+  reconnectDelayMs,
+  waitForBridge,
+  classifyFailure,
+  needsRemoteBridge,
+  pageMayAttachKey,
+  decideRetry,
+  lhWritesEnabled,
+  onDisconnect,
+} from './connectionPolicy';
+import { applyMigrationStep, keyInUse, planConflictChoice, planKeyMigration, redactKey, webCopyMayBeDeleted, type KeyConflictChoice } from './keyMigration';
+import { fetchRuntimeRequest } from './runtimeAuth';
+import { shellLayout } from './shellLayout';
+import {
+  buildChatTimeline,
+  processFoldLabel,
+  thinkingPanelTitle,
+  type TimelineItem,
+} from './chatTimeline';
 
 type ThemeMode = 'light' | 'dark';
 type WorkspaceView =
@@ -45,7 +109,8 @@ type WorkspaceView =
   | 'cron'
   | 'plugins'
   | 'tasks'
-  | 'background';
+  | 'background'
+  | 'runtime-config';
 
 type Bubble = ChatMessage & {
   attachments?: Array<{ type: 'image' | 'file'; name: string; url: string }>;
@@ -54,6 +119,8 @@ type Bubble = ChatMessage & {
   tool?: ToolStep;
   /** Round this step belongs to (role === 'reasoning'), used to merge in the real content once it arrives. */
   round?: number;
+  /** False while the row is only the turn-status placeholder, before model text arrives. */
+  reasoningHasContent?: boolean;
 };
 
 /**
@@ -75,16 +142,20 @@ const DEFAULT_API_BASE = 'http://127.0.0.1:9090';
 const DEFAULT_SESSION = 'dashboard-main';
 const API_BASE_STORAGE_KEY = 'lh-gui-api-base';
 const SESSION_STORAGE_KEY = 'lh-gui-session';
+const CRON_DEVICE_KEY = 'lh-gui-cron-device';
+const API_KEY_STORAGE_KEY = 'lh-gui-api-key';
+const USE_BEARER_STORAGE_KEY = 'lh-gui-use-bearer';
+const WS_URL_STORAGE_KEY = 'lh-gui-ws-url';
 const MAX_MESSAGES = 500;
 const MAX_ACTIVITY = 48;
 const HISTORY_PAGE = 60;
 const COMPOSER_MAX_HEIGHT = 260;
 
 const SUGGESTIONS = [
-  'Summarize what this session has done so far',
-  'Which tools are available right now?',
-  'Check the gateway status and report failures',
-  'Explain the current runtime configuration',
+  '总结这个会话到现在做了什么',
+  '现在有哪些工具可用？',
+  '看一下渠道状态，有失败就告诉我',
+  '解释当前的运行配置',
 ];
 
 /* ---------------------------------------------------------------- icons */
@@ -477,34 +548,34 @@ function formatValue(value: unknown): string {
 function preview(value: unknown, max = 260): string {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   const clean = (text || '').trim();
-  if (!clean) return 'No output';
+  if (!clean) return '没有输出';
   return clean.length > max ? `${clean.slice(0, max - 3)}...` : clean;
 }
 
 function sessionAge(value?: string): string {
-  if (!value) return 'unknown';
+  if (!value) return '时间未知';
   const time = new Date(value).getTime();
-  if (!Number.isFinite(time)) return 'unknown';
+  if (!Number.isFinite(time)) return '时间未知';
   const hours = Math.max(0, (Date.now() - time) / 36e5);
-  if (hours < 1) return 'now';
-  if (hours < 24) return `${Math.floor(hours)}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+  if (hours < 1) return '刚刚';
+  if (hours < 24) return `${Math.floor(hours)} 小时前`;
+  return `${Math.floor(hours / 24)} 天前`;
 }
 
 function greeting(): string {
   const hour = new Date().getHours();
-  if (hour < 5) return 'Still up';
-  if (hour < 12) return 'Good morning';
-  if (hour < 18) return 'Good afternoon';
-  return 'Good evening';
+  if (hour < 5) return '还醒着';
+  if (hour < 12) return '早上好';
+  if (hour < 18) return '下午好';
+  return '晚上好';
 }
 
 function roleTitle(role: Bubble['role'], name?: string): string {
-  if (role === 'user') return 'You';
+  if (role === 'user') return '你';
   if (role === 'assistant') return 'LuckyAgent';
-  if (role === 'tool') return name ? `Tool: ${name}` : 'Tool';
-  if (role === 'error') return 'Runtime Error';
-  return 'System';
+  if (role === 'tool') return name ? `工具：${name}` : '工具';
+  if (role === 'error') return '运行出错';
+  return '系统';
 }
 
 function normalizeBubbleRole(role?: string): Bubble['role'] {
@@ -542,7 +613,18 @@ function historyToBubbles(history?: ProviderMessage[]): Bubble[] {
   for (const msg of history || []) {
     const role = normalizeBubbleRole(msg.role);
     const body = String(msg.content || '').trim();
+    const reasoning = String(msg.reasoning_content || '').trim();
     const calls = msg.tool_calls || [];
+    if (reasoning) {
+      bubbles.push({
+        id: makeId('history-reasoning'),
+        role: 'reasoning',
+        title: '思考',
+        body: reasoning,
+        meta: 'history',
+        reasoningHasContent: true,
+      });
+    }
     if (role === 'assistant' && calls.length) {
       calls.forEach((call, index) => {
         const name = call.name || 'tool';
@@ -595,16 +677,17 @@ function historyToBubbles(history?: ProviderMessage[]): Bubble[] {
 }
 
 const VIEW_TITLES: Record<WorkspaceView, string> = {
-  chat: 'Chat',
-  trajectory: 'Tool trajectory',
-  gateways: 'Messaging gateways',
-  skills: 'Skills',
-  settings: 'Settings',
-  memory: 'Memory graph',
-  cron: 'Cron',
-  plugins: 'Plugins',
-  tasks: 'Tasks',
-  background: 'Background',
+  chat: '聊天',
+  trajectory: '本轮轨迹',
+  gateways: '渠道',
+  skills: '技能',
+  settings: '基础设置',
+  memory: '记忆',
+  cron: '定时',
+  plugins: '插件',
+  tasks: '任务',
+  background: '多 agent 画布',
+  'runtime-config': '服务器配置',
 };
 
 const SESSION_PAGE = 200;
@@ -620,13 +703,24 @@ export function App() {
   });
   const [view, setView] = useState<WorkspaceView>('chat');
   const [apiBase, setApiBase] = useState(() => preferredApiBase());
+  const [remoteHttpBase, setRemoteHttpBase] = useState('');
   const [session, setSession] = useState(() => readStored(SESSION_STORAGE_KEY) || DEFAULT_SESSION);
+  const [apiKey, setApiKey] = useState(() => readStored(API_KEY_STORAGE_KEY));
+  const [useBearer, setUseBearer] = useState(() => readStored(USE_BEARER_STORAGE_KEY) !== '0');
+  const [wsUrlOverride, setWsUrlOverride] = useState(() => readStored(WS_URL_STORAGE_KEY));
+  const reconnectAttemptRef = useRef(0);
+  const reconnectTimerRef = useRef(0);
+  const appliedConnectionRef = useRef({ apiBase: '', apiKey: '', useBearer: true, wsUrl: '' });
   const apiBaseTouchedRef = useRef(Boolean(readStored(API_BASE_STORAGE_KEY)));
   const userDisconnectedRef = useRef(false);
   const socketSessionRef = useRef('');
   const [status, setStatus] = useState<DashboardStatus>({});
   const [data, setData] = useState<DashboardData>({});
   const [connected, setConnected] = useState(false);
+  const [staleSnapshot, setStaleSnapshot] = useState(false);
+  const [lhDisabled, setLhDisabled] = useState(false);
+  const [failureHint, setFailureHint] = useState('');
+  const [keyConflict, setKeyConflict] = useState<{ stored: string; web: string } | null>(null);
   const [socketState, setSocketState] = useState<'idle' | 'connecting' | 'connected' | 'running' | 'error'>('idle');
   const [messages, setMessages] = useState<Bubble[]>([]);
   const [activity, setActivity] = useState<ActivityNote[]>([]);
@@ -641,8 +735,27 @@ export function App() {
   const [composer, setComposer] = useState('');
   const [rawLog, setRawLog] = useState('Waiting for runtime data...');
   const [loadingDashboard, setLoadingDashboard] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // Android tablet logic: a fixed rail from 700px, a fixed session pane from 900px.
+  // Narrower windows open navigation or sessions as one full page at a time.
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  const [sessionPaneExpanded, setSessionPaneExpanded] = useState(true);
+  const [compactPage, setCompactPage] = useState<'nav' | 'sessions' | null>(null);
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCompactPage(null);
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [thinkingOpen, setThinkingOpen] = useState<TimelineItem | null>(null);
+  const [liveSummary, setLiveSummary] = useState('');
+  const [processNotice, setProcessNotice] = useState('');
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const [copiedId, setCopiedId] = useState('');
@@ -658,6 +771,22 @@ export function App() {
   const [renamingSession, setRenamingSession] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [confirmDeleteSession, setConfirmDeleteSession] = useState<string | null>(null);
+  const [pendingQuote, setPendingQuote] = useState<MessageQuote | null>(null);
+  const [luckyActive, setLuckyActive] = useState(false);
+  const [thinkingEffort, setThinkingEffort] = useState('auto');
+  const [pendingApproval, setPendingApproval] = useState<{ id: string; title: string } | null>(null);
+  const [restApprovals, setRestApprovals] = useState<PendingApproval[]>([]);
+  const [resolvingApproval, setResolvingApproval] = useState('');
+  const [modelLabel, setModelLabel] = useState('');
+  const [modelSwitchOpen, setModelSwitchOpen] = useState(false);
+  const [contextInspect, setContextInspect] = useState<ContextInspect | null>(null);
+  const [contextLoading, setContextLoading] = useState(false);
+  const [contextError, setContextError] = useState('');
+  const [contextOpen, setContextOpen] = useState(false);
+  const [compacting, setCompacting] = useState(false);
+  const [expanding, setExpanding] = useState(false);
+  const [persona, setPersona] = useState('');
+  const [restartOpen, setRestartOpen] = useState(false);
   const [sessionWindowStart, setSessionWindowStart] = useState(0);
   const chatListRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -669,6 +798,9 @@ export function App() {
   const dragDepthRef = useRef(0);
   const streamFrameRef = useRef<number | null>(null);
   const keepScrollRef = useRef<number | null>(null);
+  const connectionGenRef = useRef(0);
+  const retryingRef = useRef(false);
+  const sentFramesRef = useRef<string[]>([]);
   const messageCapRef = useRef(MAX_MESSAGES);
   const commandDismissedRef = useRef(false);
 
@@ -679,6 +811,103 @@ export function App() {
   }, [session]);
   const busy = socketState === 'running';
   const uploading = attachments.some((item) => item.status === 'uploading');
+
+  // Android AppViewModel.loadContextInspect: refresh on session change and after each turn.
+  useEffect(() => {
+    if (!connected || lhDisabled) return;
+    void refreshContext();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected, session, lhDisabled]);
+
+  // Persona name from /soul and the current thinking effort, read once per connection.
+  useEffect(() => {
+    if (!connected || lhDisabled) return;
+    let cancelled = false;
+    getSoul(fetchRuntime)
+      .then((soul) => !cancelled && setPersona(personaName(soul.name, soul.system_prompt)))
+      .catch(() => undefined);
+    getModelEffort(fetchRuntime)
+      .then((effort) => !cancelled && effort.effort && setThinkingEffort(effort.effort))
+      .catch(() => undefined);
+    // The composer names the chat model the server actually uses, like Android's model chip.
+    listModels(fetchRuntime, 'chat')
+      .then((payload) => {
+        const current = payload.models?.find((model) => model.current);
+        if (!cancelled && current) setModelLabel(current.display_name || current.id);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected, lhDisabled]);
+
+  // Android polls GET /v1/approvals every 1.5s so approvals raised outside this socket still show.
+  useEffect(() => {
+    if (!connected || lhDisabled) {
+      setRestApprovals([]);
+      return;
+    }
+    let cancelled = false;
+    const poll = () =>
+      listApprovals(fetchRuntime)
+        .then((items) => !cancelled && setRestApprovals(items))
+        .catch(() => undefined);
+    void poll();
+    const timer = window.setInterval(poll, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected, lhDisabled]);
+
+  // Cron results: register this desktop as its own delivery channel ('desktop'), then
+  // pull and ack pending results. Using the 'android' channel would steal the phone's deliveries.
+  useEffect(() => {
+    if (!connected || lhDisabled) return;
+    let cancelled = false;
+    let deviceId = '';
+    try {
+      deviceId = localStorage.getItem(CRON_DEVICE_KEY) || '';
+      if (!deviceId) {
+        deviceId = `desktop-${makeId('device')}`;
+        localStorage.setItem(CRON_DEVICE_KEY, deviceId);
+      }
+    } catch {
+      deviceId = 'desktop-web';
+    }
+    const poll = async () => {
+      try {
+        const items = await pendingCronResults(fetchRuntime, deviceId, 10);
+        for (const item of items) {
+          if (cancelled) return;
+          const name = item.task?.name || item.task?.description || '定时任务';
+          const body = item.execution?.error || item.execution?.result || item.execution?.status || '';
+          pushActivity(item.execution?.error ? 'error' : 'status', `定时任务结果 · ${name}`, preview(body));
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            try {
+              new Notification(name, { body: String(body).slice(0, 160) });
+            } catch {
+              // Notifications are best effort.
+            }
+          }
+          if (item.delivery?.id) await ackCronDelivery(fetchRuntime, item.delivery.id, deviceId);
+        }
+      } catch {
+        // The next tick retries.
+      }
+    };
+    registerCronDevice(fetchRuntime, deviceId, 'desktop')
+      .then(() => (cancelled ? undefined : poll()))
+      .catch((error) => pushActivity('error', '定时任务结果没有注册', String(error)));
+    const timer = window.setInterval(() => void poll(), 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected, lhDisabled]);
 
   // The palette shows while the composer holds a bare `/name` prefix.
   const commandQuery = /^\/[a-z_-]*$/i.test(composer) ? composer.slice(1).toLowerCase() : null;
@@ -798,15 +1027,31 @@ export function App() {
     return `${effectiveBase.replace(/\/+$/, '')}/api${path.startsWith('/') ? path : `/${path}`}`;
   }
 
-  async function fetchRuntime(path: string, init?: RequestInit): Promise<Response> {
-    const proxyPath = runtimeProxyPath(path);
-    try {
-      const response = await fetch(proxyPath, init);
-      if (response.ok || response.status !== 502) return response;
-    } catch {
-      // Fall through to the direct runtime URL below.
-    }
-    return fetch(runtimeDirectPath(path), init);
+  function activeApiKey(): string {
+    return keyInUse(
+      { stored: desktopBridge()?.apiKey ?? null, web: apiKey || null },
+      keyConflict !== null,
+    );
+  }
+
+  function noteFailure(status: number | undefined, errorCode: string | undefined, transportError = false) {
+    const classified = classifyFailure({ httpStatus: status, errorCode, transportError });
+    setFailureHint(classified.promptApiKey ? `${classified.class}：请修改客户端 API key` : classified.class);
+    setSocketState('error');
+  }
+
+  function fetchRuntime(path: string, init?: RequestInit): Promise<Response> {
+    return fetchRuntimeRequest({
+      path,
+      init,
+      lhDisabled,
+      apiKey: activeApiKey(),
+      pageMayAttachKey: pageMayAttachKey(effectiveBase, Boolean(desktopBridge())),
+      preferDirect: !desktopBridge() && needsRemoteBridge(effectiveBase),
+      remoteHttpBase,
+      proxyPath: runtimeProxyPath(path),
+      directPath: runtimeDirectPath(path),
+    });
   }
 
   async function loadDashboard() {
@@ -833,7 +1078,7 @@ export function App() {
       }
     } catch (error) {
       setRawLog(String(error));
-      pushActivity('error', 'Dashboard data failed', String(error));
+      pushActivity('error', '读取面板失败', String(error));
     } finally {
       setLoadingDashboard(false);
     }
@@ -875,7 +1120,7 @@ export function App() {
       if (chatListRef.current) chatListRef.current.scrollTop = 0;
     } catch (error) {
       setSessionsError(String(error));
-      pushActivity('error', 'Sessions unavailable', String(error));
+      pushActivity('error', '会话列表读不到', String(error));
     } finally {
       setSessionsLoading(false);
     }
@@ -906,11 +1151,11 @@ export function App() {
       const total = payload.message_count ?? page.length;
       pushActivity(
         'socket',
-        'Session loaded',
-        `${payload.title || target} · showing ${page.length} of ${total} messages`,
+        '会话已打开',
+        `${payload.title || target} · 显示 ${page.length} / ${total} 条消息`,
       );
     } catch (error) {
-      pushActivity('error', 'Load session failed', String(error));
+      pushActivity('error', '打开会话失败', String(error));
     }
   }
 
@@ -942,7 +1187,7 @@ export function App() {
       setHistoryLoaded((prev) => prev + older.length);
       setHistoryHasMore(Boolean(payload.has_more));
     } catch (error) {
-      pushActivity('error', 'Load earlier messages failed', String(error));
+      pushActivity('error', '读取更早的消息失败', String(error));
     } finally {
       setLoadingEarlier(false);
     }
@@ -953,7 +1198,7 @@ export function App() {
       const response = await fetchRuntime('/v1/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'GUI session' }),
+        body: JSON.stringify({ title: '桌面会话' }),
       });
       if (!response.ok) throw new Error(`create session ${response.status}`);
       const next = (await response.json()) as RuntimeSession;
@@ -965,11 +1210,11 @@ export function App() {
       setHistoryLoaded(0);
       setHistoryHasMore(false);
       setActivity([]);
-      pushActivity('socket', 'New session', next.id);
+      pushActivity('socket', '新建会话', next.id);
       reconnect(next.id);
       await loadSessions('');
     } catch (error) {
-      pushActivity('error', 'New session failed', String(error));
+      pushActivity('error', '新建会话失败', String(error));
     }
   }
 
@@ -981,10 +1226,10 @@ export function App() {
         body: JSON.stringify({ title: newTitle }),
       });
       if (!response.ok) throw new Error(`rename session ${response.status}`);
-      pushActivity('socket', 'Session renamed', `${id} → ${newTitle}`);
+      pushActivity('socket', '会话已改名', `${id} → ${newTitle}`);
       await loadSessions('');
     } catch (error) {
-      pushActivity('error', 'Rename failed', String(error));
+      pushActivity('error', '改名失败', String(error));
     } finally {
       setRenamingSession(null);
       setRenameValue('');
@@ -1004,9 +1249,9 @@ export function App() {
           .map((item) => (item.id === id ? { ...item, pinned } : item))
           .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))),
       );
-      pushActivity('socket', pinned ? 'Session pinned' : 'Session unpinned', id);
+      pushActivity('socket', pinned ? '已置顶' : '已取消置顶', id);
     } catch (error) {
-      pushActivity('error', 'Pin failed', String(error));
+      pushActivity('error', '置顶失败', String(error));
     }
   }
 
@@ -1021,9 +1266,9 @@ export function App() {
         setHistoryLoaded(0);
         setHistoryHasMore(false);
       }
-      pushActivity('socket', 'Session deleted', id);
+      pushActivity('socket', '会话已删除', id);
     } catch (error) {
-      pushActivity('error', 'Delete session failed', String(error));
+      pushActivity('error', '删除会话失败', String(error));
     } finally {
       setConfirmDeleteSession(null);
     }
@@ -1075,7 +1320,7 @@ export function App() {
       setCopiedId(id);
       window.setTimeout(() => setCopiedId((current) => (current === id ? '' : current)), 1500);
     } catch {
-      pushActivity('error', 'Copy failed', 'Clipboard access was blocked.');
+      pushActivity('error', '复制失败', '剪贴板被拦住了。');
     }
   }
 
@@ -1102,7 +1347,7 @@ export function App() {
       setAttachments((prev) =>
         prev.map((item) => (item.id === id ? { ...item, status: 'failed', error: message } : item)),
       );
-      pushActivity('error', 'Upload failed', message);
+      pushActivity('error', '上传失败', message);
     }
   }
 
@@ -1158,7 +1403,7 @@ export function App() {
     }
     const detail = formatDropRejections(rejected);
     setDropNotice(detail);
-    pushActivity('error', 'Attachment skipped', detail);
+    pushActivity('error', '附件已跳过', detail);
   }
 
   function removeAttachment(index: number) {
@@ -1169,62 +1414,267 @@ export function App() {
     });
   }
 
-  function connect(sessionID = session) {
+  async function connect(sessionID = session) {
     const target = sessionID.trim() || DEFAULT_SESSION;
-    userDisconnectedRef.current = false;
-    let wsUrl: URL;
-    try {
-      wsUrl = new URL(effectiveBase);
-    } catch {
-      setSocketState('error');
-      pushActivity('error', 'Invalid API Base', effectiveBase);
+    const address = checkServiceAddress(effectiveBase);
+    if (!address.ok) {
+      noteFailure(undefined, undefined, true);
+      pushActivity('error', '服务地址无效', effectiveBase);
       return;
     }
-    wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-    wsUrl.pathname = '/api/v1/ws';
+    userDisconnectedRef.current = false;
+    if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+    writeStored(API_BASE_STORAGE_KEY, effectiveBase);
+    writeStored(API_KEY_STORAGE_KEY, apiKey);
+    writeStored(USE_BEARER_STORAGE_KEY, useBearer ? '1' : '0');
+    writeStored(WS_URL_STORAGE_KEY, wsUrlOverride);
+    const previous = appliedConnectionRef.current;
+    const nextConnection = connectionForHost(previous, {
+      apiBase: effectiveBase,
+      apiKey,
+      useBearer,
+      wsUrl: wsUrlOverride,
+    });
+    appliedConnectionRef.current = nextConnection;
+    if (nextConnection.apiKey !== apiKey.trim()) {
+      setApiKey(nextConnection.apiKey);
+      writeStored(API_KEY_STORAGE_KEY, nextConnection.apiKey);
+    }
+    const generation = connectionGenRef.current + 1;
+    connectionGenRef.current = generation;
+    let socketBase = effectiveBase;
+    const derived = deriveWsUrl(nextConnection.apiBase, nextConnection.wsUrl);
+    const inShell = Boolean(desktopBridge());
+    const browserPublic = !inShell && needsRemoteBridge(effectiveBase);
+    if (inShell && needsRemoteBridge(effectiveBase)) {
+      socketBase = 'ws://127.0.0.1:19091';
+      setRemoteHttpBase('http://127.0.0.1:19091');
+      const up = await waitForBridge('http://127.0.0.1:19091/api/v1/health/live');
+      if (!up) {
+        noteFailure(undefined, undefined, true);
+        pushActivity('error', '网络异常', '到公网的转发还没听');
+        return;
+      }
+    } else if (browserPublic) {
+      setRemoteHttpBase('');
+    } else if (!checkLoopbackAddress(effectiveBase).ok) {
+      noteFailure(undefined, undefined, true);
+      pushActivity('error', '服务地址无效', '只接受 127.0.0.1、localhost 或 ::1');
+      return;
+    } else {
+      setRemoteHttpBase('');
+    }
+    let wsUrl: URL;
+    try {
+      wsUrl = new URL(socketBase);
+    } catch {
+      noteFailure(undefined, undefined, true);
+      pushActivity('error', '服务地址无效', socketBase);
+      return;
+    }
+    if (!(inShell && needsRemoteBridge(effectiveBase))) {
+      if (derived) {
+        try {
+          const derivedUrl = new URL(derived);
+          wsUrl.protocol = derivedUrl.protocol;
+          wsUrl.pathname = derivedUrl.pathname || '/api/v1/ws';
+        } catch {
+          wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+          wsUrl.pathname = '/api/v1/ws';
+        }
+      } else {
+        wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+        wsUrl.pathname = '/api/v1/ws';
+      }
+    } else {
+      wsUrl.protocol = 'ws:';
+      wsUrl.pathname = '/api/v1/ws';
+    }
     wsUrl.search = new URLSearchParams({ session: target }).toString();
+    let socketHref = wsUrl.toString();
+    // A browser cannot put the key on a WebSocket, so in dev any keyed socket (public
+    // or loopback) goes through Vite's /browser-ws hop, which adds the header.
+    if (!inShell && window.location.port && (browserPublic || nextConnection.apiKey.trim())) {
+      const header = authHeader(nextConnection.apiKey, nextConnection.useBearer);
+      document.cookie = header
+        ? `lh_browser_auth=${encodeURIComponent(`${header.name}|${header.value}`)}; Path=/; SameSite=Strict`
+        : 'lh_browser_auth=; Path=/; Max-Age=0; SameSite=Strict';
+      socketHref = browserDevSocket(window.location.origin, nextConnection.apiBase, target);
+    }
 
     if (wsRef.current) wsRef.current.close();
 
     setSocketState('connecting');
-    const socket = new WebSocket(wsUrl.toString());
+    const socket = new WebSocket(socketHref);
     wsRef.current = socket;
     socketSessionRef.current = target;
 
     socket.addEventListener('open', () => {
-      if (wsRef.current !== socket) return;
+      if (wsRef.current !== socket || connectionGenRef.current !== generation) return;
+      reconnectAttemptRef.current = 0;
       setConnected(true);
+      setStaleSnapshot(false);
+      setLhDisabled(false);
+      setFailureHint('');
       setSocketState('connected');
-      pushActivity('socket', 'Connected', `${target} · ${wsUrl.toString()}`);
+      pushActivity('socket', '已连接', `${target} · ${connectionActivity(socketHref, nextConnection.apiKey)}`);
       pushFeed(`connected ${target}`);
+      const refreshed = applySnapshotRefresh({
+        composer,
+        scrollTop: streamRef.current?.scrollTop ?? 0,
+        draft: composer,
+        generation,
+        responseGeneration: generation,
+      });
+      if (refreshed.applied) void loadDashboard();
     });
 
     socket.addEventListener('close', () => {
-      setConnected(false);
-      setSocketState('idle');
       if (wsRef.current === socket) wsRef.current = null;
+      if (connectionGenRef.current !== generation) return;
+      const view = onDisconnect({
+        composer,
+        scrollTop: streamRef.current?.scrollTop ?? 0,
+        generation,
+      });
+      setConnected(view.connected);
+      setStaleSnapshot(view.stale);
+      setLhDisabled(!lhWritesEnabled(view.connected, view));
+      setSocketState('idle');
+      if (streamRef.current) streamRef.current.scrollTop = view.scrollTop;
       pushFeed('disconnected');
+      if (userDisconnectedRef.current) return;
+      if (!needsRemoteBridge(effectiveBase)) return;
+      void (async () => {
+        const status = await probeBridgeAuth();
+        if (connectionGenRef.current !== generation || userDisconnectedRef.current) return;
+        if (isAuthFailure(status)) {
+          if (status === 401) noteFailure(401, 'authentication_required');
+          else noteFailure(403, 'access_denied');
+          return;
+        }
+        const attempt = reconnectAttemptRef.current + 1;
+        reconnectAttemptRef.current = attempt;
+        noteFailure(undefined, undefined, true);
+        reconnectTimerRef.current = window.setTimeout(() => {
+          if (userDisconnectedRef.current || connectionGenRef.current !== generation) return;
+          void connect(target);
+        }, reconnectDelayMs(attempt));
+      })();
     });
 
     socket.addEventListener('error', () => {
-      setSocketState('error');
-      pushActivity('error', 'WebSocket error', wsUrl.toString());
+      if (connectionGenRef.current !== generation) return;
       pushFeed('socket error');
     });
 
     socket.addEventListener('message', (event) => {
+      if (connectionGenRef.current !== generation) return;
       let payload: WsPayload;
       try {
         payload = JSON.parse(event.data) as WsPayload;
       } catch {
-        pushActivity('error', 'Protocol parse failed', String(event.data));
+        pushActivity('error', '消息解析失败', String(event.data));
         return;
       }
       handleWsMessage(payload);
     });
   }
 
+  function dropWebKey(nextKey: string) {
+    try {
+      localStorage.removeItem(API_KEY_STORAGE_KEY);
+    } catch {
+      /* keep the in-memory key even if storage is blocked */
+    }
+    setApiKey(nextKey);
+  }
+
+  async function commitStoreWrite(secret: string): Promise<boolean> {
+    const save = desktopBridge()?.saveKey;
+    if (!save) return false;
+    let readBack: string | null = null;
+    try {
+      readBack = await save(secret);
+    } catch {
+      return false;
+    }
+    if (!webCopyMayBeDeleted(secret, { wrote: true, readBack })) return false;
+    const desktop = desktopBridge();
+    // The shell keeps the bytes. The page only remembers that a key exists.
+    if (desktop) desktop.apiKey = '';
+    dropWebKey('');
+    return true;
+  }
+
+  async function migrateDesktopKey() {
+    const desktop = desktopBridge();
+    if (!desktop) return;
+    let web: string | null = null;
+    try {
+      web = localStorage.getItem(API_KEY_STORAGE_KEY);
+    } catch {
+      web = null;
+    }
+    const material = { stored: desktop.apiKey ?? null, web };
+    const step = planKeyMigration(material);
+    const action = applyMigrationStep(step, material, Boolean(desktop.saveKey));
+    if (action.pause) {
+      setKeyConflict(action.pause);
+      return;
+    }
+    if (action.writeSecret) {
+      const ok = await commitStoreWrite(action.writeSecret);
+      if (!ok) pushActivity('error', '密钥还在网页里', '安全存储没有读回同一份密钥，网页副本保留。');
+      return;
+    }
+    if (action.dropWeb) dropWebKey(action.use);
+  }
+
+  function chooseKeyConflict(choice: KeyConflictChoice) {
+    if (!keyConflict) return;
+    const material = { stored: keyConflict.stored, web: keyConflict.web };
+    const step = planConflictChoice(choice, material);
+    const action = applyMigrationStep(step, material, Boolean(desktopBridge()?.saveKey));
+    if (action.dropWeb) {
+      dropWebKey(keyConflict.stored);
+      setKeyConflict(null);
+      return;
+    }
+    if (!action.writeSecret) return;
+    void (async () => {
+      const ok = await commitStoreWrite(action.writeSecret as string);
+      if (!ok) {
+        pushActivity('error', '没有改用旧网页密钥', '安全存储没有读回，两份都还在。解决前只用安全存储里的密钥。');
+        return;
+      }
+      setKeyConflict(null);
+    })();
+  }
+
+  function retryConnection() {
+    const gate = beginRetry(retryingRef.current);
+    if (!gate.start) return;
+    const decision = decideRetry(sentFramesRef.current);
+    if (decision.replayChat) return;
+    retryingRef.current = true;
+    userDisconnectedRef.current = false;
+    setFailureHint('');
+    connect();
+    retryingRef.current = false;
+  }
+
+  async function probeBridgeAuth(): Promise<number | undefined> {
+    try {
+      const response = await fetch('http://127.0.0.1:19091/api/v1/sessions');
+      return response.status;
+    } catch {
+      return undefined;
+    }
+  }
+
   function disconnect(log = true) {
+    if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
@@ -1237,7 +1687,7 @@ export function App() {
     assistantBubbleRef.current = null;
     if (log) {
       userDisconnectedRef.current = true;
-      pushActivity('socket', 'Disconnected', session);
+      pushActivity('socket', '已断开', session);
     }
   }
 
@@ -1258,12 +1708,14 @@ export function App() {
         session_id: target,
         data: { session_id: target },
       }));
-      pushActivity('socket', 'Cancel requested', `Asked the runtime to stop the run on ${target}.`);
+      pushActivity('socket', '已请求停止', `已让服务停掉 ${target} 上这一轮。`);
       pushFeed('cancel requested');
+      setLiveSummary('');
+      setProcessNotice('已取消');
       return;
     }
     disconnect(false);
-    pushActivity('socket', 'Stopped locally', 'No open socket to cancel; closed the local connection.');
+    pushActivity('socket', '已在本地停止', '没有可取消的连接，已关掉本地这一侧。');
     pushFeed('stopped');
   }
 
@@ -1300,7 +1752,7 @@ export function App() {
         const message = String(payload.message || '');
         setSocketState(state === 'idle' ? 'connected' : state === 'error' ? 'error' : 'running');
         pushFeed(message ? `${state}: ${message}` : state);
-        if (message || state === 'error') pushActivity(state === 'error' ? 'error' : 'status', state, message || 'State changed');
+        if (message || state === 'error') pushActivity(state === 'error' ? 'error' : 'status', state, message || '状态变了');
         break;
       }
       case 'reasoning': {
@@ -1318,6 +1770,8 @@ export function App() {
         pushActivity('reasoning', `Reasoning${round}`, summary);
         // The assistant bubble is created up-front when a message is sent, so
         // steps must be spliced in before it to stay in causal order.
+        setLiveSummary(summary);
+        setProcessNotice('');
         insertStep({
           id: makeId('reasoning'),
           role: 'reasoning',
@@ -1325,6 +1779,7 @@ export function App() {
           body: summary,
           meta: nowLabel(),
           round: roundNum,
+          reasoningHasContent: true,
         });
         break;
       }
@@ -1353,7 +1808,7 @@ export function App() {
           try {
             const trace = JSON.parse(String(payload.output || '')) as SearchTrace;
             setMemoryTraces((prev) => [{ ...trace, _receivedAt: Date.now() }, ...prev].slice(0, 20));
-            pushActivity('tool', 'Memory recall', trace.query, `${trace.results?.length ?? 0} hits`);
+            pushActivity('tool', '记忆检索', trace.query, `${trace.results?.length ?? 0} 条`);
           } catch {
             // Malformed trace payload: drop it silently, the underlying tool
             // result was already reported through its own tool_result event.
@@ -1386,6 +1841,7 @@ export function App() {
       }
       case 'stream_end': {
         cancelStreamFlush();
+        setLiveSummary('');
         const finalText = String(payload.full_response || assistantDraftRef.current || '').trim() || 'Done.';
         updateBubble(ensureAssistantBubble(), finalText, 'done', bubbleAttachments(payload.attachments));
         assistantDraftRef.current = '';
@@ -1393,13 +1849,26 @@ export function App() {
         setSocketState('connected');
         pushFeed('done');
         void loadSessions('');
+        void refreshContext();
+        break;
+      }
+      case 'approval': {
+        const id = String(payload.id || payload.approval_id || '');
+        const title = String(payload.title || payload.message || '需要你确认');
+        if (id) setPendingApproval({ id, title });
+        pushActivity('status', '等待批准', title);
         break;
       }
       case 'error': {
         cancelStreamFlush();
+        setLiveSummary('');
+        setProcessNotice('请求失败');
         const message = String(payload.message || 'unknown error');
-        pushBubble('error', 'Runtime Error', message);
-        pushActivity('error', String(payload.code || 'Runtime error'), message);
+        const code = String(payload.code || '');
+        const classified = classifyFailure({ errorCode: code });
+        setFailureHint(classified.promptApiKey ? `${classified.class}：请修改客户端 API key` : classified.class);
+        pushBubble('error', classified.class, message);
+        pushActivity('error', classified.class, message);
         assistantDraftRef.current = '';
         assistantBubbleRef.current = null;
         setSocketState('error');
@@ -1414,21 +1883,139 @@ export function App() {
     }
   }
 
+  function quoteBubble(id: string, role: string, body: string) {
+    const quote = quoteFromBubble(id, role, body);
+    if (!quote) return;
+    setPendingQuote(quote);
+  }
+
+  function sendLucky(command: string) {
+    const draft = composerAfterLuckyCommand(composer);
+    setComposer(draft);
+    void runCommand(command);
+    if (command === '/lucky on') setLuckyActive(true);
+    if (command === '/lucky off' || command === '/lucky cancel') setLuckyActive(false);
+  }
+
+  async function refreshContext(id = session) {
+    const target = id.trim();
+    if (!target || lhDisabled) return;
+    setContextLoading(true);
+    try {
+      setContextInspect(await inspectContext(fetchRuntime, target));
+      setContextError('');
+    } catch (error) {
+      setContextError(String(error));
+    } finally {
+      setContextLoading(false);
+    }
+  }
+
+  // Android AppViewModel.compactSession: progress bubble, result line, reload history and context.
+  async function runCompact() {
+    const target = session.trim();
+    if (!target || compacting || lhDisabled) return;
+    setCompacting(true);
+    const title = chatTitle;
+    const bubble = pushBubble('system', '压缩', `正在压缩「${title}」`);
+    try {
+      const result = await compactSession(fetchRuntime, target);
+      // Reloading history replaces the progress bubble, so the result line goes in after it.
+      await loadSessionHistory(target);
+      pushBubble('system', '压缩', compactResultLine(title, result));
+      void refreshContext(target);
+    } catch (error) {
+      updateBubble(bubble, `压缩失败：${String(error)}`, 'failed');
+    } finally {
+      setCompacting(false);
+    }
+  }
+
+  // Android 扩写: POST /v1/chat/complete with intent=expand replaces the draft.
+  async function expandComposer() {
+    if (!composer.trim() || expanding || lhDisabled) return;
+    setExpanding(true);
+    try {
+      setComposer(await expandDraft(fetchRuntime, composer));
+      composerRef.current?.focus();
+    } catch (error) {
+      pushActivity('error', '扩写失败', String(error));
+    } finally {
+      setExpanding(false);
+    }
+  }
+
+  // Socket first when this approval came over it, REST otherwise; drop the card right away like Android.
+  async function decideApproval(approval: PendingApproval, decision: string) {
+    setResolvingApproval(approval.id);
+    setRestApprovals((prev) => prev.filter((item) => item.id !== approval.id));
+    const socket = wsRef.current;
+    if (
+      pendingApproval?.id === approval.id &&
+      (decision === 'approve' || decision === 'reject') &&
+      socket?.readyState === WebSocket.OPEN
+    ) {
+      sendApproval(decision);
+      setResolvingApproval('');
+      return;
+    }
+    try {
+      await resolveApproval(fetchRuntime, approval, decision);
+      if (pendingApproval?.id === approval.id) setPendingApproval(null);
+      pushActivity('status', '已处理批准', `${approval.summary || approval.method || approval.id} → ${decision}`);
+    } catch (error) {
+      pushActivity('error', '批准没有发出', String(error));
+    } finally {
+      setResolvingApproval('');
+    }
+  }
+
+  function sendApproval(decision: 'approve' | 'reject') {
+    const frame = approvalFrame(pendingApproval?.id || '', decision);
+    const socket = wsRef.current;
+    if (!frame || !socket || socket.readyState !== WebSocket.OPEN || lhDisabled) {
+      pushActivity('error', '批准没有发出', '连接已断开，或这一条没有编号。');
+      return;
+    }
+    socket.send(JSON.stringify(frame));
+    pushActivity('socket', decision === 'approve' ? '已批准' : '已拒绝', frame.approval_id);
+    setPendingApproval(null);
+  }
+
+  function askRestart() {
+    setRestartOpen(true);
+  }
+
+  async function confirmRestart() {
+    const right = (desktopBridge()?.restartRight || 'none') as RestartRight;
+    const decision = restartRequest(true, right);
+    if (!decision.send) {
+      pushActivity('status', '没有重启', '这个窗口没有停止权。请你自己重启服务。');
+      setRestartOpen(false);
+      return;
+    }
+    const restart = desktopBridge()?.restartOwned;
+    const ok = restart ? await restart() : false;
+    pushActivity(ok ? 'status' : 'error', ok ? '已重启本次拉起的服务' : '重启没有完成', ok ? '页面会重新连接。' : '服务还是刚才那一份。');
+    setRestartOpen(false);
+    if (ok) connect();
+  }
+
   function sendMessage() {
     const text = composer.trim();
-    if (!text && attachments.length === 0) return;
+    if (!text && attachments.length === 0 && !pendingQuote) return;
     // Slash commands run against the runtime and never reach the model, so they
     // work whether or not the chat socket is connected.
     if (text.startsWith('/') && attachments.length === 0) {
       void runCommand(text);
       return;
     }
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      pushActivity('error', 'Not connected', 'Connect to the runtime before sending.');
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || lhDisabled) {
+      pushActivity('error', '已断开', '未发送的文字还在输入框。点重试只重新连接，不会重发上一句。');
       return;
     }
     if (attachments.some((item) => item.status === 'uploading')) {
-      pushActivity('status', 'Upload in progress', 'Wait for the attachments to finish uploading.');
+      pushActivity('status', '正在上传', '等附件传完再发送。');
       return;
     }
 
@@ -1437,28 +2024,30 @@ export function App() {
       .filter((item): item is RuntimeAttachment => Boolean(item));
     const dropped = attachments.length - ready.length;
     if (dropped > 0) {
-      pushActivity('error', 'Attachments skipped', `${dropped} file(s) failed to upload and were not sent.`);
+      pushActivity('error', '附件已跳过', `${dropped} 个文件没传上，没有发出去。`);
     }
 
     // Thumbnails keep the local blob URL; the runtime gets the descriptors.
     const preview = attachments.length > 0 ? attachments.map(({ type, name, url }) => ({ type, name, url })) : undefined;
-    pushBubble('user', 'You', text || '[Attachments]', undefined, preview);
+    pushBubble('user', '你', text || '[附件]', undefined, preview);
 
     setComposer('');
     setAttachments([]);
+    setLiveSummary('');
+    setProcessNotice('');
     assistantDraftRef.current = '';
     assistantBubbleRef.current = pushBubble('assistant', 'LuckyAgent', '', 'streaming');
     setSocketState('running');
     pushFeed('sent');
-    wsRef.current.send(JSON.stringify({
-      type: 'chat',
-      data: {
-        message: text,
-        stream: true,
-        max_iterations: 8,
-        attachments: ready.length > 0 ? ready : undefined,
-      },
-    }));
+    const outbound = buildOutboundMessage(text, pendingQuote);
+    const frame = JSON.stringify(buildChatOutboundFrame(
+      outbound,
+      createChatRequestId(),
+      ready.length > 0 ? ready : undefined,
+    ));
+    setPendingQuote(null);
+    sentFramesRef.current = [...sentFramesRef.current, frame];
+    wsRef.current.send(frame);
   }
 
   // Enter sends, Shift+Enter inserts a newline — the same shortcut the Claude web chat uses.
@@ -1528,6 +2117,11 @@ export function App() {
       const preferred = normalizeApiBase(desktop.apiBase) || desktop.apiBase;
       if (preferred && preferred !== apiBase) setApiBase(preferred);
     }
+    const onDesktopReady = () => {
+      void migrateDesktopKey();
+    };
+    window.addEventListener('lucky-desktop-ready', onDesktopReady);
+    void migrateDesktopKey();
 
     void loadDashboard();
     void loadSessions('');
@@ -1553,8 +2147,8 @@ export function App() {
         if (desktop?.isElectron) {
           pushActivity(
             'status',
-            'Runtime not ready',
-            `Desktop tried to start the local API at ${effectiveBase}, but it is not healthy yet. Click Connect when ready.`,
+            '服务还没就绪',
+            `桌面试过在 ${effectiveBase} 启动本机服务，现在还没健康。准备好后再点连接。`,
           );
         }
         return;
@@ -1567,6 +2161,7 @@ export function App() {
 
     return () => {
       cancelled = true;
+      window.removeEventListener('lucky-desktop-ready', onDesktopReady);
       if (wsRef.current) wsRef.current.close();
       if (streamFrameRef.current !== null) window.cancelAnimationFrame(streamFrameRef.current);
     };
@@ -1600,21 +2195,23 @@ export function App() {
   }, [composer, attachments.length]);
 
   const stats: Array<[string, string]> = [
-    ['Runtime', status.running ? 'running' : 'unknown'],
-    ['Provider', data.provider || status.provider || 'n/a'],
-    ['Model', data.model || status.model || 'n/a'],
-    ['Sessions', String(data.sessions_total ?? status.sessions_total ?? sessions.length)],
-    ['Memory', String(data.memory_total ?? status.memory_total ?? 0)],
-    ['Tools', String(data.tools_total ?? data.tools_enabled ?? status.tools_builtin_total ?? 0)],
-    ['Timeouts (24h)', String(data.timeout_events_24h ?? 0)],
-    ['API', effectiveBase],
-    ['Socket', socketSessionRef.current ? `${socketState} · ${socketSessionRef.current}` : socketState],
+    ['运行', status.running ? '运行中' : '未知'],
+    ['提供方', data.provider || status.provider || '无'],
+    ['模型', data.model || status.model || '无'],
+    ['会话', String(data.sessions_total ?? status.sessions_total ?? sessions.length)],
+    ['记忆', String(data.memory_total ?? status.memory_total ?? 0)],
+    ['工具', String(data.tools_total ?? data.tools_enabled ?? status.tools_builtin_total ?? 0)],
+    ['24 小时超时', String(data.timeout_events_24h ?? 0)],
+    ['服务地址', effectiveBase],
+    ['连接', socketSessionRef.current ? `${socketState} · ${socketSessionRef.current}` : socketState],
   ];
 
   const connectionLabel = connected
-    ? busy ? `Working · ${socketSessionRef.current || session}` : `Connected · ${socketSessionRef.current || session}`
-    : socketState === 'connecting' ? 'Connecting' : socketState === 'error' ? 'Error' : 'Offline';
+    ? busy ? `处理中 · ${socketSessionRef.current || session}` : `已连接 · ${socketSessionRef.current || session}`
+    : socketState === 'connecting' ? '连接中' : staleSnapshot ? '已断开' : socketState === 'error' ? (failureHint || '出错') : '离线';
   const connectionTone = connected ? 'ok' : socketState === 'error' ? 'err' : 'idle';
+  const chatTimeline = useMemo(() => buildChatTimeline(messages), [messages]);
+  const latestProcessId = [...chatTimeline].reverse().find((item) => item.kind === 'process')?.id;
 
   const composerBox = (
     <div className="composer">
@@ -1636,6 +2233,73 @@ export function App() {
           ))}
         </div>
       ) : null}
+      {pendingQuote ? (
+        <div className="composer-notice" role="status">
+          <span>引用 {pendingQuote.role}：{pendingQuote.content.slice(0, 72)}</span>
+          <button className="text-button" type="button" onClick={() => setPendingQuote(null)}>取消引用</button>
+        </div>
+      ) : null}
+      {showsLuckyComposer(connected) ? (
+        <div className="composer-actions">
+          {luckyComposerActions(luckyActive).map((item) => (
+            <button className="ghost" type="button" key={item.command} onClick={() => sendLucky(item.command)}>{item.label}</button>
+          ))}
+          <button
+            className="ghost"
+            type="button"
+            onClick={() => {
+              const next = nextThinkingEffort(thinkingEffort);
+              const request = modelEffortRequest(next);
+              if (!request || lhDisabled) return;
+              setThinkingEffort(next);
+              void fetchRuntime(request.path, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: request.body,
+              }).catch((error) => pushActivity('error', '思维强度没有保存', String(error)));
+            }}
+          >
+            思维 {thinkingEffort}
+          </button>
+          {voiceInputAvailable() ? null : <span className="muted">语音输入在桌面页不可用</span>}
+        </div>
+      ) : null}
+      {pendingApproval ? (
+        <div className="composer-notice" role="status">
+          <span>等待批准：{pendingApproval.title}</span>
+          <button className="ghost" type="button" onClick={() => sendApproval('approve')}>批准</button>
+          <button className="ghost" type="button" onClick={() => sendApproval('reject')}>拒绝</button>
+        </div>
+      ) : null}
+      {restApprovals
+        .filter((item) => item.id !== pendingApproval?.id)
+        .map((item) => {
+          const options = item.options?.length
+            ? item.options
+            : [{ id: 'approve', label: '批准' }, { id: 'reject', label: '拒绝' }];
+          return (
+            <div className="approval-card" role="group" aria-label="等待批准" key={`${item.provider}:${item.id}`}>
+              <div className="approval-card-text">
+                <strong>{item.summary || item.method || '需要你确认'}</strong>
+                {item.reason ? <span className="muted">{item.reason}</span> : null}
+                <span className="approval-card-meta">{[item.provider, item.method].filter(Boolean).join(' · ')}</span>
+              </div>
+              <div className="approval-card-actions">
+                {options.map((option) => (
+                  <button
+                    className={option.kind === 'reject' || option.id === 'reject' ? 'ghost' : 'primary'}
+                    type="button"
+                    key={option.id}
+                    disabled={resolvingApproval === item.id}
+                    onClick={() => void decideApproval(item, option.id)}
+                  >
+                    {option.label || option.id}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
       {attachments.length > 0 && (
         <div className="attachments-preview">
           {attachments.map((item, index) => (
@@ -1661,7 +2325,7 @@ export function App() {
           setComposer(event.target.value);
         }}
         onKeyDown={handleComposerKey}
-        placeholder={connected ? 'Message LuckyAgent…' : 'Connect to the runtime to start chatting'}
+        placeholder={connected ? `问 ${persona || 'LuckyAgent'}` : '先连上电脑上的服务'}
         rows={1}
         spellCheck={false}
       />
@@ -1675,18 +2339,37 @@ export function App() {
             style={{ display: 'none' }}
             onChange={handleFileSelect}
           />
-          <button className="icon-button" type="button" title="Attach files" onClick={() => fileInputRef.current?.click()}>
+          <button className="icon-button" type="button" title="添加附件" onClick={() => fileInputRef.current?.click()}>
             <IconClip />
           </button>
-          <label className="auto-scroll-toggle" title="Follow the newest message">
+          <label className="auto-scroll-toggle" title="跟着最新一条消息">
             <input type="checkbox" checked={autoScroll} onChange={(event) => setAutoScroll(event.target.checked)} />
-            <span>Auto-scroll</span>
+            <span>自动滚动</span>
           </label>
+          {connected ? (
+            <button
+              className="ghost small"
+              type="button"
+              title="让模型把草稿扩写完整"
+              disabled={!composer.trim() || expanding || lhDisabled}
+              onClick={() => void expandComposer()}
+            >
+              {expanding ? '正在扩写…' : '扩写'}
+            </button>
+          ) : null}
         </div>
         <div className="composer-trailing">
-          <span className="composer-model">{data.model || status.model || 'runtime default'}</span>
+          <button
+            className="composer-model"
+            type="button"
+            title="选择功能模型"
+            disabled={!connected || lhDisabled}
+            onClick={() => setModelSwitchOpen(true)}
+          >
+            {modelLabel || data.model || status.model || '服务默认模型'}
+          </button>
           {busy ? (
-            <button className="send-button stop" type="button" onClick={stopRun} title="Stop the current run">
+            <button className="send-button stop" type="button" onClick={stopRun} title="停止这一轮">
               <IconStop />
             </button>
           ) : (
@@ -1694,8 +2377,8 @@ export function App() {
               className="send-button"
               type="button"
               onClick={connected ? sendMessage : () => connect()}
-              disabled={connected && (uploading || (!composer.trim() && attachments.length === 0))}
-              title={connected ? (uploading ? 'Waiting for uploads' : 'Send (Enter)') : 'Connect'}
+              disabled={connected && (uploading || (!composer.trim() && attachments.length === 0 && !pendingQuote))}
+              title={connected ? (uploading ? '等附件传完' : '发送') : '连接'}
             >
               {connected ? <IconArrowUp /> : <IconPlug />}
             </button>
@@ -1705,67 +2388,134 @@ export function App() {
     </div>
   );
 
+  const layout = shellLayout(windowWidth);
+  const sessionsFixed = view === 'chat' && layout.sessionPane && sessionPaneExpanded;
+  const sessionsOverlay = view === 'chat' && !sessionsFixed && compactPage === 'sessions';
+  const navOverlay = !layout.rail && compactPage === 'nav';
+  const chatBadge = connected ? '' : socketState === 'connecting' ? 'warn' : 'err';
+  const goTo = (next: WorkspaceView) => {
+    setView(next);
+    setCompactPage(null);
+  };
+  const navButton = (item: { view: WorkspaceView | null; label: string; icon: ReactNode; badge?: string; disabledTitle?: string }) => (
+    <button
+      key={item.label}
+      className={`nav-item ${item.view && view === item.view ? 'active' : ''}`}
+      type="button"
+      title={item.disabledTitle || item.label}
+      aria-current={item.view && view === item.view ? 'page' : undefined}
+      disabled={!item.view}
+      onClick={() => item.view && goTo(item.view)}
+    >
+      <span className="nav-icon">
+        {item.icon}
+        {item.badge ? <i className={`nav-badge ${item.badge}`} aria-label={item.badge === 'warn' ? '连接中' : '未连接'} /> : null}
+      </span>
+      <span className="nav-label">{item.label}</span>
+    </button>
+  );
+
   return (
-    <div className={`app ${sidebarOpen ? '' : 'sidebar-hidden'} ${inspectorOpen ? 'inspector-open' : ''}`}>
-      <aside className="sidebar">
+    <div
+      className={[
+        'app',
+        layout.rail ? 'wide' : 'compact',
+        sessionsFixed ? 'sessions-fixed' : '',
+        sessionsOverlay ? 'sessions-overlay' : '',
+        navOverlay ? 'nav-open' : '',
+        inspectorOpen ? 'inspector-open' : '',
+      ].filter(Boolean).join(' ')}
+    >
+      <aside className="sidebar" aria-label="导航" aria-hidden={!layout.rail && !navOverlay}>
         <div className="sidebar-head">
           <div className="brand">
             <span className="brand-mark"><LogoMark /></span>
-            <span className="brand-name">LuckyAgent</span>
+            <span className="brand-text">
+              <span className="brand-name">LuckyAgent</span>
+              <span className="brand-sub">本地客户端</span>
+            </span>
           </div>
-          <button className="icon-button" type="button" title="Hide sidebar" onClick={() => setSidebarOpen(false)}>
-            <IconPanel />
-          </button>
+          {!layout.rail ? (
+            <button className="icon-button" type="button" title="关闭导航" onClick={() => setCompactPage(null)}>
+              <IconClose />
+            </button>
+          ) : null}
         </div>
 
-        <button className="new-chat" type="button" onClick={() => void createSession()}>
-          <IconPlus />
-          <span>New chat</span>
-        </button>
+        {!layout.rail ? (
+          <button className={`nav-status ${connectionTone}`} type="button" onClick={() => setConnectionOpen(true)}>
+            <span className="status-dot" />
+            <span className="nav-status-text">
+              <strong>{connectionLabel}</strong>
+              <small>{effectiveBase}</small>
+            </span>
+          </button>
+        ) : null}
 
         <nav className="nav">
-          <button className={`nav-item ${view === 'chat' ? 'active' : ''}`} type="button" onClick={() => setView('chat')}>
-            <IconChat />
-            <span>Chat</span>
-          </button>
-          <button className={`nav-item ${view === 'tasks' ? 'active' : ''}`} type="button" onClick={() => setView('tasks')}>
-            <IconList />
-            <span>Tasks</span>
-          </button>
-          <button className={`nav-item ${view === 'background' ? 'active' : ''}`} type="button" onClick={() => setView('background')}>
-            <IconLayers />
-            <span>Background</span>
-          </button>
-          <button className={`nav-item ${view === 'cron' ? 'active' : ''}`} type="button" onClick={() => setView('cron')}>
-            <IconClock />
-            <span>Cron</span>
-          </button>
-          <button className={`nav-item ${view === 'trajectory' ? 'active' : ''}`} type="button" onClick={() => setView('trajectory')}>
-            <IconRoute />
-            <span>Trajectory</span>
-          </button>
-          <button className={`nav-item ${view === 'gateways' ? 'active' : ''}`} type="button" onClick={() => setView('gateways')}>
-            <IconPlug />
-            <span>Gateways</span>
-          </button>
-          <button className={`nav-item ${view === 'plugins' ? 'active' : ''}`} type="button" onClick={() => setView('plugins')}>
-            <IconPuzzle />
-            <span>Plugins</span>
-          </button>
-          <button className={`nav-item ${view === 'skills' ? 'active' : ''}`} type="button" onClick={() => setView('skills')}>
-            <IconSkill />
-            <span>Skills</span>
-          </button>
-          <button className={`nav-item ${view === 'settings' ? 'active' : ''}`} type="button" onClick={() => setView('settings')}>
-            <IconGear />
-            <span>Settings</span>
-          </button>
-          <button className={`nav-item ${view === 'memory' ? 'active' : ''}`} type="button" onClick={() => setView('memory')}>
-            <IconGraph />
-            <span>Memory graph</span>
-          </button>
+          {navButton({ view: 'chat', label: '聊天', icon: <IconChat />, badge: chatBadge })}
+          <div className="nav-group">这台电脑</div>
+          {navButton({ view: 'cron', label: '定时', icon: <IconClock /> })}
+          {navButton({ view: 'gateways', label: '渠道', icon: <IconPlug /> })}
+          {navButton({ view: 'plugins', label: '插件', icon: <IconPuzzle /> })}
+          {navButton({ view: 'skills', label: '技能', icon: <IconSkill /> })}
+          {navButton({ view: 'runtime-config', label: '服务器配置', icon: <IconGear /> })}
+          <div className="nav-group">更多</div>
+          {navButton({ view: 'tasks', label: '任务', icon: <IconList /> })}
+          {navButton({ view: 'background', label: '多 agent 画布', icon: <IconLayers /> })}
+          {navButton({ view: 'trajectory', label: '本轮轨迹', icon: <IconRoute /> })}
+          {navButton({ view: 'memory', label: '记忆', icon: <IconGraph /> })}
         </nav>
 
+        <div className="sidebar-foot">
+          {navButton({ view: 'settings', label: '基础设置', icon: <IconGear /> })}
+          <div className="sidebar-tools">
+            {!connected && socketState !== 'connecting' ? (
+              <button className="ghost" type="button" onClick={retryConnection}>重试</button>
+            ) : null}
+            {layout.rail ? (
+              <button className="icon-button" type="button" title="重启服务" onClick={askRestart}>
+                <IconRefresh />
+              </button>
+            ) : (
+              <button className="ghost" type="button" onClick={askRestart}>重启服务</button>
+            )}
+            <button
+              className="icon-button"
+              type="button"
+              title={theme === 'dark' ? '浅色' : '深色'}
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            >
+              {theme === 'dark' ? <IconSun /> : <IconMoon />}
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <aside className="session-pane" aria-label="会话" aria-hidden={!sessionsFixed && !sessionsOverlay}>
+        <div className="sidebar-head">
+          <span className="brand-name">会话</span>
+          {sessionsFixed ? (
+            <button className="icon-button" type="button" title="收起会话" onClick={() => setSessionPaneExpanded(false)}>
+              <IconPanel />
+            </button>
+          ) : (
+            <button className="icon-button" type="button" title="回到聊天" onClick={() => setCompactPage(null)}>
+              <IconClose />
+            </button>
+          )}
+        </div>
+        <button
+          className="new-chat"
+          type="button"
+          onClick={() => {
+            setCompactPage(null);
+            void createSession();
+          }}
+        >
+          <IconPlus />
+          <span>新建会话</span>
+        </button>
         <div className="sidebar-search">
           <IconSearch />
           <input
@@ -1774,15 +2524,15 @@ export function App() {
             onKeyDown={(event) => {
               if (event.key === 'Enter') void loadSessions();
             }}
-            placeholder="Search chats"
+            placeholder="搜索会话"
             spellCheck={false}
           />
         </div>
 
         <div className="sidebar-label">
-          <span>Recents</span>
+          <span>最近</span>
           <button className="text-button" type="button" onClick={() => void loadSessions()}>
-            {sessionsLoading ? 'Syncing' : 'Sync'}
+            {sessionsLoading ? '同步中' : '同步'}
           </button>
         </div>
 
@@ -1795,7 +2545,7 @@ export function App() {
           }}
         >
           {sessionsError ? <div className="empty-line error-text">{sessionsError}</div> : null}
-          {!sessionsLoading && !sessions.length ? <div className="empty-line">No chats yet</div> : null}
+          {!sessionsLoading && !sessions.length ? <div className="empty-line">还没有会话</div> : null}
           {(() => {
             const visibleCount = Math.min(sessions.length, SESSION_OVERSCAN * 2 + 24);
             const start = Math.min(sessionWindowStart, Math.max(0, sessions.length - visibleCount));
@@ -1839,7 +2589,14 @@ export function App() {
                 </div>
               ) : (
                 <>
-                  <button className="chat-main" type="button" onClick={() => void loadSessionHistory(item.id)}>
+                  <button
+                    className="chat-main"
+                    type="button"
+                    onClick={() => {
+                      setCompactPage(null);
+                      void loadSessionHistory(item.id);
+                    }}
+                  >
                     <span className="chat-title">{item.title || item.id}</span>
                     <span className="chat-meta">
                       {item.message_count ?? 0} messages · {sessionAge(item.updated_at || item.created_at)}
@@ -1902,29 +2659,27 @@ export function App() {
             );
           })()}
         </div>
-
-        <div className="sidebar-foot">
-          <button className={`status-chip ${connectionTone}`} type="button" onClick={() => setConnectionOpen(true)}>
-            <span className="status-dot" />
-            <span>{connectionLabel}</span>
-          </button>
-          <button
-            className="icon-button"
-            type="button"
-            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
-            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-          >
-            {theme === 'dark' ? <IconSun /> : <IconMoon />}
-          </button>
-        </div>
       </aside>
 
       <main className="main">
         <header className="topbar">
           <div className="topbar-left">
-            {!sidebarOpen ? (
-              <button className="icon-button" type="button" title="Show sidebar" onClick={() => setSidebarOpen(true)}>
+            {!layout.rail ? (
+              <button className="icon-button" type="button" title="打开导航" onClick={() => setCompactPage('nav')}>
                 <IconPanel />
+              </button>
+            ) : null}
+            {view === 'chat' && !sessionsFixed ? (
+              <button
+                className="icon-button"
+                type="button"
+                title="打开会话"
+                onClick={() => {
+                  if (layout.sessionPane) setSessionPaneExpanded(true);
+                  else setCompactPage('sessions');
+                }}
+              >
+                <IconList />
               </button>
             ) : null}
             <div className="topbar-title">
@@ -1935,36 +2690,102 @@ export function App() {
             </div>
           </div>
           <div className="topbar-right">
+            {view === 'chat' && connected ? (
+              <ContextUsageButton
+                inspect={contextInspect}
+                loading={contextLoading}
+                error={contextError}
+                onClick={() => {
+                  setContextOpen(true);
+                  void refreshContext();
+                }}
+              />
+            ) : null}
             <button className={`status-chip ${connectionTone}`} type="button" onClick={() => setConnectionOpen((prev) => !prev)}>
               <span className="status-dot" />
               <span>{connectionLabel}</span>
             </button>
-            <button className="icon-button" type="button" title="Refresh runtime data" onClick={() => void loadDashboard()} disabled={loadingDashboard}>
+            <button className="icon-button" type="button" title="刷新" onClick={() => void loadDashboard()} disabled={loadingDashboard || lhDisabled}>
               <IconRefresh />
             </button>
             <button
               className={`icon-button ${inspectorOpen ? 'active' : ''}`}
               type="button"
-              title="Activity panel"
+              title="活动记录"
               onClick={() => setInspectorOpen((prev) => !prev)}
             >
               <IconActivity />
             </button>
           </div>
         </header>
+        {staleSnapshot ? <p className="stale-note main-stale-note">已加载内容不是最新状态。依赖服务的查询和写入已停用。</p> : null}
 
+        {modelSwitchOpen ? (
+          <ModelSwitch
+            fetchRuntime={fetchRuntime}
+            pushActivity={pushActivity}
+            onClose={() => setModelSwitchOpen(false)}
+            onChanged={(change) => {
+              if (change.model) setModelLabel(change.model);
+              if (change.effort) setThinkingEffort(change.effort);
+            }}
+          />
+        ) : null}
+        {contextOpen ? (
+          <ContextPanel
+            inspect={contextInspect}
+            loading={contextLoading}
+            error={contextError}
+            compacting={compacting}
+            onRefresh={() => void refreshContext()}
+            onCompact={() => void runCompact()}
+            onClose={() => setContextOpen(false)}
+          />
+        ) : null}
+        {restartOpen ? (
+          <div className="popover connection-popover" role="dialog" aria-label="重启服务">
+            {(() => {
+              const right = (desktopBridge()?.restartRight || 'none') as RestartRight;
+              const prompt = restartPrompt(right, busy);
+              return (
+                <>
+                  <div className="popover-head"><strong>{prompt.title || '重启服务'}</strong></div>
+                  <p>{prompt.body}</p>
+                  <div className="popover-actions">
+                    <button className="ghost" type="button" onClick={() => setRestartOpen(false)}>取消</button>
+                    {prompt.canRestart ? (
+                      <button className="primary" type="button" onClick={() => void confirmRestart()}>确认重启</button>
+                    ) : null}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        ) : null}
+        {keyConflict ? (
+          <div className="popover connection-popover" role="dialog" aria-label="密钥冲突">
+            <div className="popover-head"><strong>密钥冲突</strong></div>
+            <p>安全存储与网页副本不一致。解决前只用安全存储里的密钥。</p>
+            <p>现有 {redactKey(keyConflict.stored)}</p>
+            <p>旧网页 {redactKey(keyConflict.web)}</p>
+            <div className="popover-actions">
+              <button className="ghost" type="button" onClick={() => chooseKeyConflict('保留现有')}>保留现有</button>
+              <button className="ghost" type="button" onClick={() => chooseKeyConflict('改用旧网页密钥')}>改用旧网页密钥</button>
+            </div>
+          </div>
+        ) : null}
         {connectionOpen ? (
           <>
             <div className="popover-backdrop" onClick={() => setConnectionOpen(false)} />
             <div className="popover connection-popover">
               <div className="popover-head">
-                <strong>Runtime connection</strong>
-                <button className="icon-button tiny" type="button" title="Close" onClick={() => setConnectionOpen(false)}>
+                <strong>连接</strong>
+                <button className="icon-button tiny" type="button" title="关闭" onClick={() => setConnectionOpen(false)}>
                   <IconClose />
                 </button>
               </div>
               <label className="field">
-                <span>API base</span>
+                <span>服务地址</span>
                 <input
                   value={apiBase}
                   onChange={(event) => {
@@ -1976,23 +2797,66 @@ export function App() {
                 />
               </label>
               <label className="field">
-                <span>Session id</span>
+                <span>会话 ID</span>
                 <input value={session} onChange={(event) => setSession(event.target.value)} spellCheck={false} />
               </label>
+              <label className="field">
+                <span>密钥</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="空则不带密钥"
+                  value={apiKey}
+                  onChange={(event) => {
+                    setApiKey(event.target.value);
+                    writeStored(API_KEY_STORAGE_KEY, event.target.value);
+                  }}
+                />
+              </label>
+              <label className="field">
+                <span>WebSocket URL（可选）</span>
+                <input
+                  value={wsUrlOverride}
+                  placeholder="留空则按服务地址推导"
+                  spellCheck={false}
+                  onChange={(event) => {
+                    setWsUrlOverride(event.target.value);
+                    writeStored(WS_URL_STORAGE_KEY, event.target.value);
+                  }}
+                />
+              </label>
+              <label className="field">
+                <span>按 Bearer 发送</span>
+                <input
+                  type="checkbox"
+                  checked={useBearer}
+                  onChange={(event) => {
+                    setUseBearer(event.target.checked);
+                    writeStored(USE_BEARER_STORAGE_KEY, event.target.checked ? '1' : '0');
+                  }}
+                />
+                <span className="muted">关闭则用 X-API-Key</span>
+              </label>
+              {desktopBridge() ? null : (
+                <p className="settings-desc" style={{ marginTop: 0 }}>
+                  浏览器模式下 token 保存在本浏览器。
+                </p>
+              )}
               <div className="popover-actions">
-                <button className="ghost" type="button" onClick={() => void loadSessionHistory()}>Load history</button>
-                <button className="ghost" type="button" onClick={() => void createSession()}>New session</button>
+                <button className="ghost" type="button" onClick={() => void loadSessionHistory()}>读取历史</button>
+                <button className="ghost" type="button" onClick={() => void createSession()}>新建会话</button>
                 {desktopBridge()?.isElectron ? (
                   <p className="settings-desc" style={{ marginTop: 0 }}>
                     Desktop starts `lh serve` locally and auto-connects when healthy.
                   </p>
                 ) : null}
                 <button className="primary" type="button" onClick={connected ? () => disconnect() : () => connect()}>
-                  {connected ? 'Disconnect' : 'Connect'}
+                  {connected ? '断开' : '连接'}
                 </button>
               </div>
               <div className="popover-feed">
-                {feed.length ? feed.map((item) => <span key={item}>{item}</span>) : <span className="muted">No socket events yet</span>}
+                {feed.length ? feed.map((item) => <span key={item}>{item}</span>) : <span className="muted">还没有连接事件</span>}
               </div>
             </div>
           </>
@@ -2024,7 +2888,7 @@ export function App() {
                 <div className="hero">
                   <div className="hero-mark"><LogoMark /></div>
                   <h2>{greeting()}</h2>
-                  <p>{desktopBridge()?.isElectron ? 'Desktop is bringing up the local API and will connect automatically. You can also open a previous chat from the sidebar.' : 'Connect to the runtime, or open a previous chat from the sidebar.'}</p>
+                  <p>{connected ? '直接提问，或从会话列表打开以前的会话。' : desktopBridge()?.isElectron ? '桌面正在启动本机服务，连上后会自动进入。也可以从会话列表打开以前的会话。' : '先连上电脑上的服务，或从会话列表打开以前的会话。'}</p>
                   <div className="hero-suggestions">
                     {SUGGESTIONS.map((item) => (
                       <button
@@ -2046,16 +2910,39 @@ export function App() {
                   {historyHasMore ? (
                     <div className="thread-more">
                       <button className="ghost" type="button" onClick={() => void loadEarlierMessages()} disabled={loadingEarlier}>
-                        {loadingEarlier ? 'Loading…' : `Load ${HISTORY_PAGE} earlier messages`}
+                        {loadingEarlier ? '读取中…' : `再读 ${HISTORY_PAGE} 条更早的消息`}
                       </button>
                     </div>
                   ) : null}
-                  {messages.map((msg) => {
+                  {chatTimeline.map((item) => {
+                    if (item.kind === 'process') {
+                      const responding = busy && item.id === latestProcessId;
+                      const label = processFoldLabel({
+                        steps: item.steps,
+                        responding,
+                        liveSummary,
+                        processNotice,
+                        ownsTurn: item.id === latestProcessId,
+                      });
+                      return (
+                        <button
+                          className={`process-fold ${responding ? 'running' : ''}`}
+                          type="button"
+                          key={item.id}
+                          onClick={() => setThinkingOpen(item)}
+                        >
+                          <span className="process-pulse" />
+                          <span>{label}</span>
+                          <span className="process-chevron" aria-hidden="true">›</span>
+                        </button>
+                      );
+                    }
+                    const msg = item.message;
                     if (msg.role === 'user') {
                       return (
                         <div className="turn user" key={msg.id}>
                           <div className="user-bubble">
-                            <Markdown source={msg.body} />
+                            <Markdown source={msg.body || ''} />
                             {msg.attachments?.length ? (
                               <div className="message-attachments">
                                 {msg.attachments.map((att, index) => (
@@ -2082,59 +2969,13 @@ export function App() {
                       );
                     }
 
-                    if (msg.role === 'reasoning') {
-                      return (
-                        <details className="turn step thought" key={msg.id}>
-                          <summary>
-                            <span className="step-icon"><IconThought /></span>
-                            <span className="step-name">{msg.title}</span>
-                            <span className="step-meta">{msg.meta}</span>
-                          </summary>
-                          <div className="step-body">
-                            <Markdown source={msg.body} />
-                          </div>
-                        </details>
-                      );
-                    }
-
-                    if (msg.role === 'tool_call') {
-                      const tool = msg.tool;
-                      const state = !tool?.done ? 'running' : tool.success === false ? 'failed' : tool.success === true ? 'ok' : 'done';
-                      return (
-                        <details className={`turn step tool-step ${state}`} key={msg.id}>
-                          <summary>
-                            <span className="step-icon"><IconTool /></span>
-                            <span className="step-name">{tool?.name || msg.title}</span>
-                            <span className={`step-state ${state}`}>
-                              {state === 'running' ? 'running' : state === 'failed' ? 'failed' : 'done'}
-                            </span>
-                          </summary>
-                          <div className="step-body">
-                            {tool?.args ? (
-                              <div className="step-payload">
-                                <span>Input</span>
-                                <pre>{tool.args}</pre>
-                              </div>
-                            ) : null}
-                            {tool?.output ? (
-                              <div className="step-payload">
-                                <span>{tool.success === false ? 'Error' : 'Result'}</span>
-                                <pre>{tool.output}</pre>
-                              </div>
-                            ) : null}
-                            {!tool?.args && !tool?.output ? <p className="muted">No payload reported.</p> : null}
-                          </div>
-                        </details>
-                      );
-                    }
-
                     if (msg.role === 'assistant') {
                       const streaming = msg.meta === 'streaming';
                       return (
                         <div className="turn assistant" key={msg.id}>
                           <div className="assistant-avatar"><LogoMark /></div>
                           <div className="assistant-body">
-                            {msg.body ? <Markdown source={msg.body} /> : <span className="typing"><i /><i /><i /></span>}
+                            {msg.body ? <Markdown source={msg.body || ''} /> : <span className="typing"><i /><i /><i /></span>}
                             {msg.attachments?.length ? (
                               <div className="message-attachments">
                                 {msg.attachments.map((att, index) => (
@@ -2151,7 +2992,10 @@ export function App() {
                             ) : null}
                             {msg.body && !streaming ? (
                               <div className="turn-actions">
-                                <button className="icon-button tiny" type="button" title="Copy" onClick={() => void copyMessage(msg.id, msg.body)}>
+                                <button className="icon-button tiny" type="button" title="引用" onClick={() => quoteBubble(msg.id, msg.role, msg.body || '')}>
+                                  <IconClip />
+                                </button>
+                                <button className="icon-button tiny" type="button" title="Copy" onClick={() => void copyMessage(msg.id, msg.body || '')}>
                                   {copiedId === msg.id ? <IconCheck /> : <IconCopy />}
                                 </button>
                               </div>
@@ -2169,7 +3013,7 @@ export function App() {
                             <small>{msg.meta}</small>
                           </div>
                           <div className="note-body">
-                            <Markdown source={msg.body} />
+                            <Markdown source={msg.body || ''} />
                           </div>
                         </div>
                       </div>
@@ -2177,26 +3021,60 @@ export function App() {
                   })}
                 </div>
               )}
+              {thinkingOpen && thinkingOpen.kind === 'process' ? (
+                <div className="thinking-sheet" role="dialog" aria-label="思考过程">
+                  <div className="thinking-head">
+                    <strong>{thinkingPanelTitle(thinkingOpen.steps)}</strong>
+                    <button className="icon-button" type="button" title="关闭" onClick={() => setThinkingOpen(null)}>
+                      <IconClose />
+                    </button>
+                  </div>
+                  <div className="thinking-body">
+                    {thinkingOpen.steps.map((step) => {
+                      if (step.role === 'reasoning') {
+                        return (
+                          <div className="thinking-step" key={step.id}>
+                            {step.round && step.round > 1 ? <div className="thinking-round">第 {step.round} 轮</div> : null}
+                            <Markdown source={step.body || ''} />
+                          </div>
+                        );
+                      }
+                      const tool = step.tool;
+                      const state = !tool?.done ? 'running' : tool?.success === false ? 'failed' : 'done';
+                      return (
+                        <details className="thinking-step tool-step" key={step.id}>
+                          <summary>
+                            <span>{tool?.name || step.title || '工具'}</span>
+                            <span className={`step-state ${state}`}>{state === 'running' ? '运行中' : state === 'failed' ? '失败' : '完成'}</span>
+                          </summary>
+                          {tool?.args ? <pre>{tool.args}</pre> : null}
+                          {tool?.output ? <pre>{tool.output}</pre> : null}
+                        </details>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             <div className="composer-dock">
               {!connected ? (
                 <div className="composer-notice">
-                  <span>{desktopBridge()?.isElectron ? 'Starting / connecting to the local runtime…' : 'Not connected to the runtime.'}</span>
-                  <button className="text-button" type="button" onClick={() => connect()}>{desktopBridge()?.isElectron ? 'Retry connect' : 'Connect now'}</button>
+                  <span>{desktopBridge()?.isElectron ? '正在启动并连接本机服务…' : '还没连上电脑上的服务。'}</span>
+                  <button className="text-button" type="button" onClick={() => connect()}>{desktopBridge()?.isElectron ? '重试连接' : '现在连接'}</button>
                 </div>
               ) : null}
               {composerBox}
               {dropNotice ? (
                 <div className="composer-notice drop-reject" role="status">
                   <span>{dropNotice}</span>
-                  <button className="text-button" type="button" onClick={() => setDropNotice('')}>Dismiss</button>
+                  <button className="text-button" type="button" onClick={() => setDropNotice('')}>知道了</button>
                 </div>
               ) : null}
-              <div className="composer-hint">Enter to send · Shift + Enter for a new line</div>
+              <div className="composer-hint">Enter 发送 · Shift + Enter 换行</div>
             </div>
             <div className="chat-drop-overlay" role="status" aria-hidden={!dropActive}>
-              <span>Drop files to attach</span>
+              <span>松开即可添加附件</span>
             </div>
           </div>
         ) : (
@@ -2218,6 +3096,8 @@ export function App() {
                 <Tasks fetchRuntime={fetchRuntime} pushActivity={pushActivity} />
               ) : view === 'background' ? (
                 <Background fetchRuntime={fetchRuntime} pushActivity={pushActivity} />
+              ) : view === 'runtime-config' ? (
+                <RuntimeConfig fetchRuntime={fetchRuntime} pushActivity={pushActivity} />
               ) : (
                 <Trajectory
                   session={session}
@@ -2234,7 +3114,7 @@ export function App() {
       {lightbox ? (
         <div className="lightbox" role="dialog" aria-modal="true" aria-label={lightbox.alt} onClick={() => setLightbox(null)}>
           <img src={lightbox.src} alt={lightbox.alt} onClick={(event) => event.stopPropagation()} />
-          <button className="lightbox-close" type="button" title="Close" onClick={() => setLightbox(null)}>
+          <button className="lightbox-close" type="button" title="关闭" onClick={() => setLightbox(null)}>
             <IconClose />
           </button>
         </div>
@@ -2242,10 +3122,10 @@ export function App() {
 
       <aside className="inspector">
         <div className="inspector-head">
-          <strong>Activity</strong>
+          <strong>活动记录</strong>
           <div className="inspector-head-actions">
-            <button className="text-button" type="button" onClick={() => setActivity([])}>Clear</button>
-            <button className="icon-button tiny" type="button" title="Close panel" onClick={() => setInspectorOpen(false)}>
+            <button className="text-button" type="button" onClick={() => setActivity([])}>清空</button>
+            <button className="icon-button tiny" type="button" title="关闭" onClick={() => setInspectorOpen(false)}>
               <IconClose />
             </button>
           </div>
@@ -2253,7 +3133,7 @@ export function App() {
 
         <div className="inspector-body">
           <section className="inspector-section">
-            <h3>Runtime</h3>
+            <h3>运行</h3>
             <div className="kv-list">
               {stats.map(([key, value]) => (
                 <div className="kv" key={key}>
@@ -2264,15 +3144,15 @@ export function App() {
             </div>
             {data.timeout_last_error ? (
               <div className="muted-tag">
-                Last timeout: {data.timeout_last_error.layer || 'unknown'} · {data.timeout_last_error.config_path || 'n/a'}
+                最近一次超时：{data.timeout_last_error.layer || '未知'} · {data.timeout_last_error.config_path || '无'}
               </div>
             ) : null}
           </section>
 
           <section className="inspector-section">
-            <h3>Events</h3>
+            <h3>事件</h3>
             <div className="activity-list">
-              {activity.length === 0 ? <div className="empty-line">No activity yet</div> : null}
+              {activity.length === 0 ? <div className="empty-line">还没有活动</div> : null}
               {activity.map((item) => (
                 <article className={`activity ${item.kind}`} key={item.id}>
                   <div className="activity-head">

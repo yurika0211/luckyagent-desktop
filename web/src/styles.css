@@ -85,6 +85,9 @@
   --focus-ring: 0 0 0 3px var(--accent-soft);
 
   --sidebar-w: 272px;
+  --rail-w: 88px;
+  --session-pane-w: 304px;
+  --content-max-w: 1440px;
   --inspector-w: 344px;
   --column: 46rem;
 }
@@ -235,31 +238,82 @@ svg {
 /* ------------------------------------------------------------- shell */
 
 .app {
+  position: relative;
   height: 100%;
   display: flex;
   overflow: hidden;
   background: var(--bg);
 }
 
+/*
+ * Android tablet logic (shellLayout.ts): the rail is fixed from 700px,
+ * the session pane sits between rail and chat from 900px. Narrower windows
+ * open navigation or sessions as one full page, like the Android pager.
+ */
 .sidebar {
-  flex: 0 0 var(--sidebar-w);
-  width: var(--sidebar-w);
   display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--bg-side);
+}
+
+.app.wide .sidebar {
+  flex: 0 0 var(--rail-w);
+  width: var(--rail-w);
+  padding: 16px 6px 12px;
+  border-right: 1px solid var(--line-soft);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.app.compact .sidebar {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  padding: 20px 16px 12px;
+}
+
+.app.compact.nav-open .sidebar {
+  display: flex;
+}
+
+.session-pane {
+  display: none;
+  flex: 0 0 var(--session-pane-w);
+  width: var(--session-pane-w);
   flex-direction: column;
   gap: 4px;
   padding: 12px 10px;
   background: var(--bg-side);
   border-right: 1px solid var(--line-soft);
-  transition: margin-left 220ms ease;
 }
 
-.app.sidebar-hidden .sidebar {
-  margin-left: calc(var(--sidebar-w) * -1);
+.app.sessions-fixed .session-pane {
+  display: flex;
+}
+
+.app.sessions-overlay .session-pane {
+  display: flex;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  z-index: 36;
+  border-right: 0;
+  padding: 16px max(16px, calc((100% - 720px) / 2));
+}
+
+.app.wide.sessions-overlay .session-pane {
+  left: var(--rail-w);
 }
 
 .main {
   flex: 1 1 auto;
   min-width: 0;
+  max-width: var(--content-max-w);
   display: flex;
   flex-direction: column;
   position: relative;
@@ -318,6 +372,83 @@ svg {
   white-space: nowrap;
 }
 
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.brand-sub {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.app.compact .brand-mark {
+  width: 38px;
+  height: 38px;
+  border-radius: 13px;
+}
+
+.app.compact .brand-mark svg {
+  width: 22px;
+  height: 22px;
+}
+
+.app.wide .sidebar > .sidebar-head {
+  justify-content: center;
+  padding: 0 0 12px;
+}
+
+.app.wide .brand-text {
+  display: none;
+}
+
+.app.wide .brand-mark {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+}
+
+.app.wide .brand-mark svg {
+  width: 24px;
+  height: 24px;
+}
+
+.nav-status {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: var(--surface);
+  text-align: left;
+}
+
+.nav-status-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nav-status-text strong {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.nav-status-text small {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-status.ok .status-dot { background: var(--leaf); }
+.nav-status.err .status-dot,
+.nav-status.idle .status-dot { background: var(--err); }
+
 .new-chat {
   display: flex;
   align-items: center;
@@ -343,9 +474,85 @@ svg {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  max-height: 42vh;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+.nav-icon {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+
+.nav-badge {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--err);
+  box-shadow: 0 0 0 2px var(--bg-side);
+}
+
+.nav-badge.warn {
+  background: var(--warn);
+}
+
+.app.compact .nav-item {
+  padding: 11px 14px;
+  border-radius: 14px;
+}
+
+.app.wide .nav {
+  flex: 0 0 auto;
+  overflow: visible;
+  padding: 0;
+  gap: 2px;
+}
+
+.app.wide .nav-item {
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 4px;
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.app.wide .nav-item:hover,
+.app.wide .nav-item.active {
+  background: transparent;
+}
+
+.app.wide .nav-item .nav-icon {
+  width: 56px;
+  height: 28px;
+  border-radius: 16px;
+  transition: background 120ms ease;
+}
+
+.app.wide .nav-item:hover .nav-icon {
+  background: var(--hover);
+}
+
+.app.wide .nav-item.active .nav-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.app.wide .nav-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+
+.app.wide .nav-group {
+  margin: 8px 0 2px;
+  text-align: center;
+  font-weight: 600;
 }
 
 .nav-item {
@@ -373,6 +580,18 @@ svg {
   background: var(--hover-strong);
   color: var(--text);
   font-weight: 500;
+}
+
+.nav-item:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.nav-group {
+  margin: 10px 8px 2px;
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: 0.04em;
 }
 
 .sidebar-search {
@@ -593,11 +812,35 @@ svg {
 
 .sidebar-foot {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--line-soft);
+}
+
+.sidebar-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.app.wide .sidebar-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 0;
+}
+
+.app.wide .sidebar-tools {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+.stale-note.main-stale-note {
+  margin: 0;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line-soft);
 }
 
 /* ------------------------------------------------------------ topbar */
@@ -773,10 +1016,19 @@ svg {
   cursor: default;
 }
 
+.stale-note {
+  margin: 0 0 8px;
+  color: var(--muted, #8a8378);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .status-chip {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 5px 11px;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -1301,6 +1553,83 @@ svg {
   border-top: 1px solid var(--line-soft);
   padding-top: 11px;
   animation: disclose 180ms var(--ease) both;
+}
+
+.process-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(760px, 100%);
+  margin: 2px auto;
+  padding: 7px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.process-fold.running {
+  color: var(--accent);
+}
+
+.process-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+
+.process-chevron {
+  margin-left: auto;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.thinking-sheet {
+  position: absolute;
+  right: 16px;
+  bottom: 92px;
+  z-index: 20;
+  width: min(420px, calc(100% - 32px));
+  max-height: min(560px, 70%);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.thinking-head,
+.thinking-step {
+  padding: 12px 14px;
+}
+
+.thinking-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.thinking-body {
+  overflow: auto;
+}
+
+.thinking-round {
+  color: var(--text-3);
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.thinking-step pre {
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 
 .thought .step-body {
@@ -3593,15 +3922,6 @@ a:focus-visible {
 }
 
 @media (max-width: 860px) {
-  .sidebar {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    z-index: 35;
-    box-shadow: var(--shadow);
-  }
-
   .thread-inner,
   .composer-dock,
   .view-inner {
@@ -3796,4 +4116,367 @@ a:focus-visible {
 .mini-button.danger {
   border-color: var(--err);
   color: var(--err);
+}
+
+/* ---------- Android-aligned dialogs (model sheet, context sheet) ----------
+   On tablets Android shows these bottom sheets as centred dialogs capped near
+   560dp; the desktop does the same and falls back to a full-width sheet on phones. */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: rgba(10, 12, 6, 0.42);
+}
+
+.modal {
+  width: min(560px, 100%);
+  max-height: min(86vh, 900px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.modal-head p {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+
+.modal h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+@media (max-width: 599px) {
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal {
+    width: 100%;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+}
+
+.ghost.small {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.ghost.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Model sheet */
+.model-switch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.model-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.model-switch-row:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.model-switch-row.current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.model-switch-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.model-switch-meta {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.model-switch-effort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.model-switch-effort > span {
+  margin-right: 4px;
+  font-size: 13px;
+}
+
+.model-switch-more {
+  align-self: flex-start;
+}
+
+button.composer-model {
+  border: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+button.composer-model:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+button.composer-model:disabled {
+  cursor: default;
+}
+
+/* Context usage chip and sheet */
+.context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  --ring: var(--accent);
+}
+
+.context-chip.warn { --ring: var(--warn); }
+.context-chip.err { --ring: var(--err); }
+
+.context-ring-track {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2.5;
+}
+
+.context-ring-fill {
+  fill: none;
+  stroke: var(--ring);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.context-usage p {
+  margin: 6px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.context-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.context-bar > span.warn { background: var(--warn); }
+.context-bar > span.err { background: var(--err); }
+
+.context-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-row > span:last-child {
+  text-align: right;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+button.context-row {
+  width: 100%;
+  border-width: 0 0 1px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+/* REST approvals (Android ApprovalCard) */
+.approval-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+}
+
+.approval-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.approval-card-meta {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.approval-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Server config page */
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px 16px;
+}
+
+.config-field code {
+  font-size: 12px;
+}
+
+.config-dirty {
+  margin-left: 6px;
+  font-size: 11px;
+  font-style: normal;
+  color: var(--accent);
+}
+
+/* Task / cron / background detail */
+.task-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.task-detail h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.task-tree {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.task-events {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Memory overview */
+.memory-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.memory-recall-form {
+  display: flex;
+  gap: 8px;
+}
+
+.memory-recall-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.memory-recall-list summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.config-field code {
+  overflow-wrap: anywhere;
+}
+
+.config-field > label {
+  min-width: 0;
+}
+
+/* Android task list rows clamp long descriptions; the full text is in the detail. */
+.runtime-card .panel-head h2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Phone topbar: like Android compact, the connection chip shrinks to its dot. */
+@media (max-width: 599px) {
+  .topbar-right .status-chip > span:not(.status-dot),
+  .topbar-sub {
+    display: none;
+  }
+
+  .topbar-right {
+    gap: 4px;
+  }
 }

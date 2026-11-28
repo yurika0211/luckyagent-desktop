@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
+pub mod secret_store;
+
 pub const DEFAULT_BIND: &str = "127.0.0.1";
 pub const DEFAULT_START_PORT: u16 = 9090;
 pub const PORT_TRIES: u16 = 20;
@@ -65,6 +67,45 @@ impl std::fmt::Display for ConfigError {
 }
 
 impl std::error::Error for ConfigError {}
+
+/// Client address. Only `127.0.0.1`, `localhost`, and `::1`, with an optional port.
+/// `127.0.0.8` is loopback for a bind socket and is still rejected here: the
+/// issue allows those three names only.
+pub fn accept_client_address(raw: &str) -> Result<(String, u16), ConfigError> {
+    let text = raw.trim();
+    let (host, port) = split_host_port(text).ok_or_else(|| ConfigError::Bind(text.to_string()))?;
+    let normalized = host.trim_matches(|ch| ch == '[' || ch == ']').to_ascii_lowercase();
+    if normalized != "127.0.0.1" && normalized != "localhost" && normalized != "::1" {
+        return Err(ConfigError::Bind(text.to_string()));
+    }
+    if port == 0 {
+        return Err(ConfigError::Bind(text.to_string()));
+    }
+    Ok((normalized, port))
+}
+
+fn split_host_port(text: &str) -> Option<(String, u16)> {
+    let no_scheme = text
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(text);
+    if no_scheme.contains('/') || no_scheme.contains('?') || no_scheme.contains('#') || no_scheme.contains('@') {
+        return None;
+    }
+    let no_path = no_scheme;
+    if let Some(rest) = no_path.strip_prefix('[') {
+        let (host, port) = rest.split_once("]:")?;
+        let port: u16 = port.parse().ok()?;
+        return Some((host.to_string(), port));
+    }
+    match no_path.rsplit_once(':') {
+        Some((host, port)) if !host.is_empty() && !host.contains(':') => {
+            let port: u16 = port.parse().ok()?;
+            Some((host.to_string(), port))
+        }
+        _ => None,
+    }
+}
 
 /// Loopback only. `0.0.0.0`, `::`, and public addresses are rejected.
 pub fn validate_bind(addr: &str) -> Result<(), ConfigError> {
@@ -195,11 +236,95 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Probe {
-    Healthy,
+    Healthy { body: String },
     Refused,
     Occupied,
+}
+
+impl Probe {
+    pub fn is_healthy(&self) -> bool {
+        matches!(self, Probe::Healthy { .. })
+    }
+}
+
+/// What a health body is allowed to prove. lh today returns `status` and a
+/// build `version`. It has no product name and no protocol version. Callers
+/// pass the marks they observed; this function does not invent them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentityView {
+    pub status_healthy: bool,
+    pub version: Option<String>,
+    /// Present only when the body actually carried a product mark.
+    pub product: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentityDecision {
+    /// Healthy, and every mark that was present matches.
+    Match,
+    /// The body named a product or version and it does not match.
+    Mismatch,
+    /// Not a healthy lh. Do not treat this as a foreign product.
+    NotHealthy,
+}
+
+pub fn decide_identity(view: &IdentityView, expect_version: Option<&str>, expect_product: Option<&str>) -> IdentityDecision {
+    if !view.status_healthy {
+        return IdentityDecision::NotHealthy;
+    }
+    if let Some(expect) = expect_product {
+        match &view.product {
+            Some(got) if got == expect => {}
+            _ => return IdentityDecision::Mismatch,
+        }
+    } else if view.product.is_some() {
+        // A product mark we did not ask for is still a mark. Attaching would
+        // hide it. Refuse until the caller names the expected product.
+        return IdentityDecision::Mismatch;
+    }
+    if let Some(expect) = expect_version {
+        match &view.version {
+            Some(got) if got == expect => {}
+            _ => return IdentityDecision::Mismatch,
+        }
+    }
+    IdentityDecision::Match
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachGate {
+    Attach,
+    /// Do not send the key, do not load the web UI, do not stop the process.
+    Refuse,
+}
+
+/// Read the marks lh actually returns. Missing `product` stays None.
+/// This does not add a product field to the protocol.
+pub fn identity_from_health_body(body: &str) -> IdentityView {
+    let compact: String = body.chars().filter(|ch| !ch.is_whitespace()).collect();
+    let status_healthy = compact.contains("\"status\":\"healthy\"");
+    IdentityView {
+        status_healthy,
+        version: json_string_field(&compact, "version"),
+        product: json_string_field(&compact, "product"),
+    }
+}
+
+fn json_string_field(compact: &str, name: &str) -> Option<String> {
+    let needle = format!("\"{name}\":\"");
+    let start = compact.find(&needle)? + needle.len();
+    let rest = &compact[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+pub fn gate_attach(decision: IdentityDecision) -> AttachGate {
+    match decision {
+        IdentityDecision::Match => AttachGate::Attach,
+        IdentityDecision::Mismatch | IdentityDecision::NotHealthy => AttachGate::Refuse,
+    }
 }
 
 pub fn health_url(bind: &str, port: u16) -> String {
@@ -245,7 +370,9 @@ pub fn probe_health(bind: &str, port: u16, timeout: Duration) -> Probe {
         }
     }
     if http_status_ok(&buf) && body_is_healthy(&buf) {
-        Probe::Healthy
+        let text = String::from_utf8_lossy(&buf);
+        let body = text.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+        Probe::Healthy { body }
     } else {
         Probe::Occupied
     }
@@ -290,6 +417,9 @@ pub struct Session {
     binary: PathBuf,
     child: Option<Child>,
     logs: LogPaths,
+    /// True only for a process this launch spawned. A crash rediscovery
+    /// constructs an attach session, so it does not inherit stop rights.
+    owns_stop: bool,
 }
 
 impl Session {
@@ -315,6 +445,116 @@ impl Session {
 
     pub fn logs(&self) -> &LogPaths {
         &self.logs
+    }
+
+    pub fn owns_stop(&self) -> bool {
+        self.owns_stop
+    }
+}
+
+/// A healthy loopback service found after a crash. No child, no stop right.
+pub fn rediscover(bind: &str, port: u16, binary: PathBuf, logs: LogPaths) -> Session {
+    Session {
+        kind: SessionKind::Attach,
+        bind: bind.to_string(),
+        port,
+        binary,
+        child: None,
+        logs,
+        owns_stop: false,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchClaim {
+    /// This process may start discovery. The second claim must focus the existing instance.
+    First,
+    AlreadyRunning,
+}
+
+/// In-memory single-instance gate. The real window focus stays in the shell.
+/// A second claim does not create another process manager.
+pub fn claim_launch(already_held: bool) -> LaunchClaim {
+    if already_held {
+        LaunchClaim::AlreadyRunning
+    } else {
+        LaunchClaim::First
+    }
+}
+
+/// Exclusive lock file. The holder keeps `file` open. Drop releases it, so a
+/// crash does not leave a stop right or a stuck claim behind.
+pub struct InstanceLock {
+    file: fs::File,
+}
+
+/// Try to become the only process manager. `AlreadyRunning` means another
+/// live process holds the lock. A dead holder does not keep it.
+pub fn try_lock_instance(path: &Path) -> Result<InstanceLock, LaunchClaim> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|_| LaunchClaim::AlreadyRunning)?;
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|_| LaunchClaim::AlreadyRunning)?;
+    #[cfg(unix)]
+    {
+        let fd = std::os::unix::io::AsRawFd::as_raw_fd(&file);
+        if unsafe { flock_exclusive(fd) } != 0 {
+            return Err(LaunchClaim::AlreadyRunning);
+        }
+    }
+    let _ = writeln!(&file, "{}", std::process::id());
+    Ok(InstanceLock { file })
+}
+
+#[cfg(unix)]
+unsafe fn flock_exclusive(fd: std::os::unix::io::RawFd) -> i32 {
+    extern "C" {
+        fn flock(fd: i32, op: i32) -> i32;
+    }
+    flock(fd, 2 | 4) // LOCK_EX | LOCK_NB
+}
+
+#[cfg(unix)]
+fn flock_unlock(fd: std::os::unix::io::RawFd) {
+    extern "C" {
+        fn flock(fd: i32, op: i32) -> i32;
+    }
+    unsafe {
+        flock(fd, 8); // LOCK_UN
+    }
+}
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            let fd = std::os::unix::io::AsRawFd::as_raw_fd(&self.file);
+            flock_unlock(fd);
+        }
+    }
+}
+
+pub fn instance_lock_path(env: &dyn Env) -> PathBuf {
+    log_paths(env).desktop.parent().unwrap_or(Path::new(".")).join("instance.lock")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartGuard {
+    Proceed,
+    Busy,
+}
+
+/// A retry that is already probing must not start a second `lh`.
+pub fn guard_start(inflight: bool) -> StartGuard {
+    if inflight {
+        StartGuard::Busy
+    } else {
+        StartGuard::Proceed
     }
 }
 
@@ -383,7 +623,17 @@ pub fn start(config: &HostConfig, env: &dyn Env) -> Result<Session, HostError> {
             None => break,
         };
         match probe_health(&config.bind_addr, port, HEALTH_TIMEOUT) {
-            Probe::Healthy => {
+            Probe::Healthy { body } => {
+                let identity = identity_from_health_body(&body);
+                if identity.product.is_some()
+                    && gate_attach(decide_identity(&identity, None, Some("luckyagent"))) != AttachGate::Attach
+                {
+                    desktop_log(&logs, &format!("identity mismatch on {port}; leave the process"));
+                    return Err(fail(
+                        &logs,
+                        "身份不匹配：不发送密钥，不装入网页，不停止占用进程".to_string(),
+                    ));
+                }
                 desktop_log(&logs, &format!("attach {bind}:{port}", bind = config.bind_addr));
                 return Ok(Session {
                     kind: SessionKind::Attach,
@@ -392,6 +642,7 @@ pub fn start(config: &HostConfig, env: &dyn Env) -> Result<Session, HostError> {
                     binary,
                     child: None,
                     logs,
+                    owns_stop: false,
                 });
             }
             Probe::Refused => {
@@ -408,11 +659,40 @@ pub fn start(config: &HostConfig, env: &dyn Env) -> Result<Session, HostError> {
     ))
 }
 
+struct SpawnWait {
+    deadline: Duration,
+    poll: Duration,
+    health_timeout: Duration,
+}
+
+fn production_wait() -> SpawnWait {
+    SpawnWait {
+        deadline: SPAWN_DEADLINE,
+        poll: POLL_INTERVAL,
+        health_timeout: HEALTH_TIMEOUT,
+    }
+}
+
 fn spawn_and_wait(
     config: &HostConfig,
     binary: PathBuf,
     port: u16,
     logs: LogPaths,
+) -> Result<Session, HostError> {
+    spawn_child_for(config, binary, port, logs, &production_wait(), false)
+}
+
+/// Waits only on `child`. A timeout signals that process group, never whatever
+/// else is already listening on `port`.
+/// `require_new_listener` is for a replacement on a port the old process still
+/// holds. A healthy reply from that old process is not a successful start.
+fn spawn_child_for(
+    config: &HostConfig,
+    binary: PathBuf,
+    port: u16,
+    logs: LogPaths,
+    wait: &SpawnWait,
+    require_new_listener: bool,
 ) -> Result<Session, HostError> {
     if let Some(parent) = logs.lh.parent() {
         fs::create_dir_all(parent).map_err(|err| fail(&logs, format!("lh log dir: {err}")))?;
@@ -442,39 +722,66 @@ fn spawn_and_wait(
         command.process_group(0);
     }
     let child = command.spawn().map_err(|err| fail(&logs, format!("spawn lh: {err}")))?;
+    let child_pid = child.id();
+    match wait_until_healthy(child, &config.bind_addr, port, binary, logs, wait, require_new_listener, child_pid) {
+        Ok(session) => Ok(session),
+        Err((mut failed, err)) => {
+            stop_owned(&mut failed);
+            Err(err)
+        }
+    }
+}
+
+fn wait_until_healthy(
+    child: Child,
+    bind: &str,
+    port: u16,
+    binary: PathBuf,
+    logs: LogPaths,
+    wait: &SpawnWait,
+    require_new_listener: bool,
+    child_pid: u32,
+) -> Result<Session, (Session, HostError)> {
     let mut session = Session {
         kind: SessionKind::Spawn,
-        bind: config.bind_addr.clone(),
+        bind: bind.to_string(),
         port,
         binary,
         child: Some(child),
         logs,
+        owns_stop: true,
     };
-
-    let deadline = Instant::now() + SPAWN_DEADLINE;
+    let deadline = Instant::now() + wait.deadline;
     loop {
-        if probe_health(&session.bind, session.port, HEALTH_TIMEOUT) == Probe::Healthy {
+        let healthy = probe_health(&session.bind, session.port, wait.health_timeout).is_healthy();
+        let listener_is_new = !require_new_listener || port_listener_is(child_pid, port);
+        if healthy && listener_is_new {
             desktop_log(&session.logs, &format!("spawned healthy on {port}"));
             return Ok(session);
         }
         if let Some(child) = session.child.as_mut() {
             if let Ok(Some(status)) = child.try_wait() {
                 let tail = tail_lines(&session.logs.lh, LOG_TAIL_LINES);
-                return Err(HostError {
-                    message: format!("lh exited before healthy: {status}"),
-                    log_tail: tail,
-                });
+                return Err((
+                    session,
+                    HostError {
+                        message: format!("lh exited before healthy: {status}"),
+                        log_tail: tail,
+                    },
+                ));
             }
         }
         if Instant::now() >= deadline {
             let tail = tail_lines(&session.logs.lh, LOG_TAIL_LINES);
-            stop_owned(&mut session);
-            return Err(HostError {
-                message: format!("lh did not become healthy within {}s", SPAWN_DEADLINE.as_secs()),
-                log_tail: tail,
-            });
+            return Err((
+                session,
+                HostError {
+                    message: format!("lh did not become healthy within {}s", wait.deadline.as_secs()),
+                    log_tail: tail,
+                },
+            ));
         }
-        thread::sleep(POLL_INTERVAL);
+        thread::sleep(wait.poll);
     }
 }
 
@@ -489,11 +796,113 @@ fn fail(logs: &LogPaths, message: String) -> HostError {
 /// SIGTERM the spawned process group, then SIGKILL if it is still alive.
 /// An attached server is left running.
 pub fn stop(session: &mut Session) {
-    if session.kind != SessionKind::Spawn {
+    if !session.owns_stop || session.kind != SessionKind::Spawn {
         desktop_log(&session.logs, "exit attach; leave existing lh");
         return;
     }
     stop_owned(session);
+}
+
+/// Confirmed restart of the process this launch started. An attached session
+/// returns false and the caller must only tell the user to restart it.
+pub fn restart_owned(session: &Session) -> bool {
+    session.owns_stop && session.kind == SessionKind::Spawn
+}
+
+/// Starts the replacement before the old child is stopped. A failed start
+/// leaves the original session running. An attached session is not touched.
+///
+/// The same port is still occupied by the old process, so a healthy probe
+/// there is not proof that the new child is up. The new child must be the
+/// listener, and it must still be running. A timeout or an early exit stops
+/// only that new child. The old child keeps the session.
+pub fn replace_owned(session: &mut Session) -> Result<(), HostError> {
+    replace_owned_for(session, &production_wait())
+}
+
+fn replace_owned_for(session: &mut Session, wait: &SpawnWait) -> Result<(), HostError> {
+    if !restart_owned(session) {
+        return Err(HostError {
+            message: "这个窗口没有停止权".to_string(),
+            log_tail: String::new(),
+        });
+    }
+    let original_pid = session.child.as_ref().map(Child::id);
+    let config = HostConfig {
+        lh_path: Some(session.binary.clone()),
+        bind_addr: session.bind.clone(),
+        start_port: session.port,
+    };
+    let spawned = spawn_child_for(
+        &config,
+        session.binary.clone(),
+        session.port,
+        session.logs.clone(),
+        wait,
+        true,
+    );
+    let mut next = match spawned {
+        Ok(next) => next,
+        Err(err) => return Err(err),
+    };
+    let replacement_alive = match next.child.as_mut().and_then(|child| child.try_wait().ok()) {
+        Some(status) => status.is_none(),
+        None => false,
+    };
+    let same_process = next.child.as_ref().map(Child::id) == original_pid;
+    if !replacement_alive || same_process {
+        let message = if same_process {
+            "新进程与原进程是同一个，不替换".to_string()
+        } else {
+            "新进程在健康检查时已经退出".to_string()
+        };
+        let tail = tail_lines(&next.logs.lh, LOG_TAIL_LINES);
+        stop_owned(&mut next);
+        return Err(HostError { message, log_tail: tail });
+    }
+    stop_owned(session);
+    *session = next;
+    Ok(())
+}
+
+/// True when `pid` is the process listening on loopback `port`.
+fn port_listener_is(pid: u32, port: u16) -> bool {
+    #[cfg(unix)]
+    {
+        let needle = format!(":{port:04X}");
+        let Ok(table) = fs::read_to_string("/proc/net/tcp") else {
+            return false;
+        };
+        let mut inodes = Vec::new();
+        for line in table.lines().skip(1) {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() < 10 || cols[3] != "0A" || !cols[1].ends_with(needle.as_str()) {
+                continue;
+            }
+            inodes.push(format!("socket:[{}]", cols[9]));
+        }
+        if inodes.is_empty() {
+            return false;
+        }
+        let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) else {
+            return false;
+        };
+        for fd in fds.flatten() {
+            let Ok(link) = fs::read_link(fd.path()) else {
+                continue;
+            };
+            let text = link.to_string_lossy();
+            if inodes.iter().any(|inode| text.as_ref() == inode) {
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (pid, port);
+        false
+    }
 }
 
 fn stop_owned(session: &mut Session) {
@@ -613,6 +1022,217 @@ mod tests {
         let loaded = load_config(Some(&missing)).unwrap();
         assert_eq!(loaded, HostConfig::default());
         assert_eq!(load_config(None).unwrap(), HostConfig::default());
+    }
+
+    #[test]
+    fn client_address_allows_only_three_names() {
+        assert!(accept_client_address("http://192.0.2.10:9090").is_err());
+        assert!(accept_client_address("http://0.0.0.0:9090").is_err());
+        assert!(accept_client_address("http://127.0.0.8:9090").is_err());
+        assert!(accept_client_address("http://example.com:9090").is_err());
+        assert_eq!(accept_client_address("127.0.0.1:9091").unwrap(), ("127.0.0.1".into(), 9091));
+        assert_eq!(accept_client_address("http://localhost:9090").unwrap(), ("localhost".into(), 9090));
+        assert_eq!(accept_client_address("http://[::1]:9090").unwrap(), ("::1".into(), 9090));
+        assert!(accept_client_address("http://127.0.0.1:9090/extra").is_err());
+    }
+
+    #[test]
+    fn identity_mismatch_refuses_key_ui_and_stop() {
+        let foreign = IdentityView {
+            status_healthy: true,
+            version: Some("v0.21.0".into()),
+            product: Some("other".into()),
+        };
+        assert_eq!(
+            gate_attach(decide_identity(&foreign, None, Some("luckyagent"))),
+            AttachGate::Refuse
+        );
+        let unmarked = IdentityView {
+            status_healthy: true,
+            version: Some("v0.21.0".into()),
+            product: None,
+        };
+        // No product mark in the body, and the caller does not demand one.
+        // Version matches, so this is the current lh health body.
+        assert_eq!(
+            decide_identity(&unmarked, Some("v0.21.0"), None),
+            IdentityDecision::Match
+        );
+        assert_eq!(
+            decide_identity(&unmarked, Some("v9"), None),
+            IdentityDecision::Mismatch
+        );
+        // A product mark we did not expect is a mismatch. Do not attach.
+        assert_eq!(decide_identity(&foreign, None, None), IdentityDecision::Mismatch);
+        let dead = IdentityView { status_healthy: false, version: None, product: None };
+        assert_eq!(gate_attach(decide_identity(&dead, None, None)), AttachGate::Refuse);
+        let body = r#"{"status":"healthy","version":"v0.21.0"}"#;
+        let parsed = identity_from_health_body(body);
+        assert_eq!(parsed.product, None);
+        assert_eq!(parsed.version.as_deref(), Some("v0.21.0"));
+        assert_eq!(gate_attach(decide_identity(&parsed, Some("v0.21.0"), None)), AttachGate::Attach);
+        let marked = identity_from_health_body(r#"{"status":"healthy","product":"other"}"#);
+        assert_eq!(gate_attach(decide_identity(&marked, None, Some("luckyagent"))), AttachGate::Refuse);
+    }
+
+    #[test]
+    fn second_launch_does_not_claim_and_crash_rediscovery_has_no_stop() {
+        assert_eq!(claim_launch(false), LaunchClaim::First);
+        assert_eq!(claim_launch(true), LaunchClaim::AlreadyRunning);
+        let dir = scratch();
+        let lock_path = dir.join("instance.lock");
+        let first = try_lock_instance(&lock_path).expect("first lock");
+        assert!(try_lock_instance(&lock_path).is_err());
+        drop(first);
+        let again = try_lock_instance(&lock_path).expect("lock after release");
+        drop(again);
+        assert_eq!(guard_start(false), StartGuard::Proceed);
+        assert_eq!(guard_start(true), StartGuard::Busy);
+        let logs = LogPaths {
+            desktop: PathBuf::from("/tmp/unused-desktop.log"),
+            lh: PathBuf::from("/tmp/unused-lh.log"),
+        };
+        let mut session = rediscover("127.0.0.1", 9090, PathBuf::from("lh"), logs);
+        assert_eq!(session.kind(), SessionKind::Attach);
+        assert!(!session.owns_stop());
+        assert!(!restart_owned(&session));
+        let err = replace_owned(&mut session).expect_err("attach");
+        assert!(err.message.contains("没有停止权"));
+        assert_eq!(session.kind(), SessionKind::Attach);
+    }
+
+    #[test]
+    fn replace_owned_keeps_the_child_when_the_binary_is_missing() {
+        let logs = LogPaths {
+            desktop: PathBuf::from("/tmp/unused-desktop.log"),
+            lh: PathBuf::from("/tmp/unused-lh.log"),
+        };
+        let mut session = Session {
+            kind: SessionKind::Spawn,
+            bind: "127.0.0.1".into(),
+            port: 9,
+            binary: PathBuf::from("/no/such/lh"),
+            child: None,
+            logs,
+            owns_stop: true,
+        };
+        assert!(replace_owned(&mut session).is_err());
+        assert!(session.owns_stop());
+        assert_eq!(session.port(), 9);
+        assert_eq!(session.binary(), PathBuf::from("/no/such/lh"));
+        assert!(session.child.is_none());
+    }
+
+    fn short_wait() -> SpawnWait {
+        SpawnWait {
+            deadline: Duration::from_millis(350),
+            poll: Duration::from_millis(40),
+            health_timeout: Duration::from_millis(80),
+        }
+    }
+
+    /// Answers health probes with HTTP 500 so they finish immediately.
+    fn occupy_unhealthy(port: u16) -> std::thread::JoinHandle<()> {
+        thread::spawn(move || {
+            let listener = TcpListener::bind(("127.0.0.1", port)).expect("occupy");
+            let _ = listener.set_nonblocking(true);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut sock, _)) => {
+                        let _ = sock.write_all(b"HTTP/1.1 500 No\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno");
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        })
+    }
+
+    fn spawn_grouped(binary: &Path) -> Child {
+        let mut command = Command::new(binary);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        command.spawn().expect("spawn grouped")
+    }
+
+    fn owned_session(binary: PathBuf, port: u16, child: Child, logs: LogPaths) -> Session {
+        Session {
+            kind: SessionKind::Spawn,
+            bind: "127.0.0.1".into(),
+            port,
+            binary,
+            child: Some(child),
+            logs,
+            owns_stop: true,
+        }
+    }
+
+    fn pid_alive(pid: u32) -> bool {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+
+    #[test]
+    fn replace_owned_timeout_stops_only_the_new_child() {
+        let port = unused_loopback_port();
+        let occupier = occupy_unhealthy(port);
+        thread::sleep(Duration::from_millis(20));
+        let dir = scratch();
+        let hang = dir.join("hang");
+        write_exec(&hang, "#!/bin/sh\nwhile true; do sleep 1; done\n");
+        let old = spawn_grouped(&hang);
+        let old_pid = old.id();
+        let logs = LogPaths {
+            desktop: dir.join("desktop.log"),
+            lh: dir.join("lh.log"),
+        };
+        let mut session = owned_session(hang, port, old, logs);
+        let err = replace_owned_for(&mut session, &short_wait()).expect_err("timeout");
+        assert!(err.message.contains("did not become healthy") || err.message.contains("已经退出"), "{}", err.message);
+        assert!(pid_alive(old_pid), "original {old_pid} died");
+        assert_eq!(session.child.as_ref().map(Child::id), Some(old_pid));
+        assert!(session.owns_stop());
+        assert_eq!(session.kind(), SessionKind::Spawn);
+        assert_eq!(session.port(), port);
+        stop(&mut session);
+        let _ = occupier.join();
+        let gone = (0..30).any(|_| {
+            thread::sleep(Duration::from_millis(50));
+            !pid_alive(old_pid)
+        });
+        assert!(gone, "original {old_pid} still alive after explicit stop");
+    }
+
+    #[test]
+    fn replace_owned_early_exit_keeps_the_original() {
+        let port = unused_loopback_port();
+        let occupier = occupy_unhealthy(port);
+        thread::sleep(Duration::from_millis(20));
+        let dir = scratch();
+        let old_bin = dir.join("old");
+        write_exec(&old_bin, "#!/bin/sh\nwhile true; do sleep 1; done\n");
+        let exit_bin = dir.join("exit");
+        write_exec(&exit_bin, "#!/bin/sh\nexit 7\n");
+        let old = spawn_grouped(&old_bin);
+        let old_pid = old.id();
+        let logs = LogPaths {
+            desktop: dir.join("desktop.log"),
+            lh: dir.join("lh.log"),
+        };
+        let mut session = owned_session(exit_bin, port, old, logs);
+        let err = replace_owned_for(&mut session, &short_wait()).expect_err("exit");
+        assert!(err.message.contains("exited before healthy"), "{}", err.message);
+        assert!(pid_alive(old_pid), "original {old_pid} died");
+        assert_eq!(session.child.as_ref().map(Child::id), Some(old_pid));
+        assert!(session.owns_stop());
+        assert_eq!(session.port(), port);
+        stop(&mut session);
+        let _ = occupier.join();
     }
 
     #[test]
@@ -905,7 +1525,7 @@ time.sleep(30)
             assert_eq!(session.kind(), SessionKind::Attach);
             stop(&mut session);
         }
-        assert_eq!(probe_health("127.0.0.1", port, HEALTH_TIMEOUT), Probe::Healthy);
+        assert!(probe_health("127.0.0.1", port, HEALTH_TIMEOUT).is_healthy());
         let _ = server.join();
         assert!(*hits.lock().unwrap() >= 2);
     }

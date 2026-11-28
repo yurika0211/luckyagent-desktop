@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { ActivityNote } from '../types';
+import { healthDetail, healthLive } from '../lhApi';
 
 interface SettingsProps {
   fetchRuntime: (path: string, init?: RequestInit) => Promise<Response>;
@@ -30,6 +31,72 @@ function cloneConfig(config: RuntimeConfig): RuntimeConfig {
 
 function prettyConfig(config: RuntimeConfig): string {
   return JSON.stringify(config, null, 2);
+}
+
+/** Flattens /v1/health/detail into label/value rows; nested objects become dotted keys. */
+function healthRows(body: Record<string, unknown>, prefix = '', depth = 0): Array<[string, string]> {
+  const rows: Array<[string, string]> = [];
+  for (const [key, value] of Object.entries(body)) {
+    const label = prefix ? `${prefix}.${key}` : key;
+    if (value && typeof value === 'object' && !Array.isArray(value) && depth < 2) {
+      rows.push(...healthRows(value as Record<string, unknown>, label, depth + 1));
+    } else if (Array.isArray(value)) {
+      rows.push([label, value.length && value.every((item) => typeof item !== 'object') ? value.join('、') : `${value.length} 项`]);
+    } else if (value !== null && value !== undefined && value !== '') {
+      rows.push([label, String(value)]);
+    }
+  }
+  return rows;
+}
+
+/** 连接检查: Android ConnectionDiagnostics reads /health/detail (with round trip) and /health/live. */
+function HealthCheck({ fetchRuntime }: Pick<SettingsProps, 'fetchRuntime'>) {
+  const [rows, setRows] = useState<Array<[string, string]>>([]);
+  const [rtt, setRtt] = useState<number | null>(null);
+  const [live, setLive] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState('');
+
+  async function check() {
+    setChecking(true);
+    setError('');
+    const [detail, liveness] = await Promise.allSettled([healthDetail(fetchRuntime), healthLive(fetchRuntime)]);
+    if (detail.status === 'fulfilled') {
+      setRows(healthRows(detail.value.body));
+      setRtt(detail.value.rttMs);
+    } else {
+      setRows([]);
+      setRtt(null);
+      setError(String(detail.reason));
+    }
+    setLive(liveness.status === 'fulfilled' ? String(liveness.value.status || '在线') : `不可用：${String(liveness.reason)}`);
+    setChecking(false);
+  }
+
+  useEffect(() => {
+    void check();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <section className="settings-section" aria-labelledby="health-heading">
+      <div className="section-head">
+        <div>
+          <h3 id="health-heading">连接检查</h3>
+          <p className="settings-desc">读取 lh 的健康详情和存活探针。连不上时先看服务地址和密钥，再在顶栏重新连接。</p>
+        </div>
+        <button className="ghost" type="button" onClick={() => void check()} disabled={checking}>{checking ? '正在检查' : '重新检查'}</button>
+      </div>
+      <div className="settings-card">
+        <div className="context-row"><span>存活</span><span>{live || '…'}</span></div>
+        <div className="context-row"><span>往返</span><span>{rtt == null ? '—' : `${rtt} ms`}</span></div>
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
+        {rows.slice(0, 40).map(([label, value]) => (
+          <div className="context-row" key={label}><span><code>{label}</code></span><span>{value}</span></div>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
@@ -122,7 +189,7 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
       const saved = await response.json() as RuntimeConfig;
       setConfig(saved);
       setAdvancedText(prettyConfig(saved));
-      pushActivity('status', '配置已保存', '之后的请求会使用新配置。敏感值仍然隐藏。');
+      pushActivity('status', '配置已保存', '即时项已经生效。需要重启的项只在这里提示，不会自动重启。');
     } catch (saveError) {
       const message = String(saveError);
       setError(message);
@@ -342,6 +409,8 @@ export function Settings({ fetchRuntime, pushActivity }: SettingsProps) {
           </label>
         </div>
       </section>
+
+      <HealthCheck fetchRuntime={fetchRuntime} />
 
       <section className="settings-section" aria-labelledby="advanced-heading">
         <div className="section-head">

@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "M2 loads the loopback Vite GUI. Rust eval only. No shell, no remote navigation.",
   "windows": ["main"],
-  "permissions": []
+  "permissions": ["allow-save-desktop-key", "allow-restart-desktop-lh"]
 }

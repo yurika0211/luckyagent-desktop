@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { memoryStats, recallMemory, type MemoryEntry, type MemoryStats } from '../lhApi';
 import type {
   ActivityNote,
   MemoryTopology,
@@ -147,6 +148,77 @@ function hopLabel(hop: SearchTraceHop): string {
   const kind = hop.kind ? ` (${hop.kind})` : '';
   const boost = hop.boost ? ` +${hop.boost.toFixed(2)}` : '';
   return `${from} →${via}${kind} ${to}${boost}`;
+}
+
+/** Android MemoryScreen: tier counts from GET /v1/memory and a plain recall list. */
+function MemoryOverview({ fetchRuntime }: Pick<MemoryGraphProps, 'fetchRuntime'>) {
+  const [stats, setStats] = useState<MemoryStats | null>(null);
+  const [entries, setEntries] = useState<MemoryEntry[]>([]);
+  const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  async function recall(q = query) {
+    setLoading(true);
+    setError('');
+    try {
+      setEntries(await recallMemory(fetchRuntime, q, 50));
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    memoryStats(fetchRuntime).then(setStats).catch((err) => setError(String(err)));
+    void recall('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const tiles: Array<[string, number | null | undefined]> = [
+    ['总数', stats?.total],
+    ['活跃', stats?.active],
+    ['分类', stats?.categories],
+    ['短期', stats?.short],
+    ['中期', stats?.medium],
+    ['长期', stats?.long ?? stats?.long_term],
+  ];
+
+  return (
+    <section className="memory-overview" aria-label="记忆概览">
+      <div className="graph-stats">
+        {tiles.map(([label, value]) => (
+          <div key={label}><span>{label}</span><strong>{value ?? '—'}</strong></div>
+        ))}
+      </div>
+      <form
+        className="memory-recall-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void recall();
+        }}
+      >
+        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="回忆关键词，留空看项目记忆" spellCheck={false} />
+        <button className="ghost" type="submit" disabled={loading}>{loading ? '正在回忆' : '回忆'}</button>
+      </form>
+      {error ? <p className="error-text">{error}</p> : null}
+      <details className="memory-recall-list">
+        <summary>回忆结果 · {entries.length} 条</summary>
+        {entries.map((entry, index) => (
+          <div className="runtime-board-item" key={entry.id || index}>
+            <strong>{[entry.tier, entry.category].filter(Boolean).join(' · ') || '记忆'}</strong>
+            <span>{entry.content || entry.state_value || ''}</span>
+            <small className="muted">
+              {[entry.importance != null ? `重要度 ${entry.importance}` : '', entry.tags?.join('、'), (entry.updated_at || entry.created_at || '').replace('T', ' ').split('.')[0]]
+                .filter(Boolean)
+                .join(' · ')}
+            </small>
+          </div>
+        ))}
+      </details>
+    </section>
+  );
 }
 
 export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGraphProps) {
@@ -508,6 +580,8 @@ export function MemoryGraph({ fetchRuntime, pushActivity, liveTraces }: MemoryGr
           </button>
         </div>
       </header>
+
+      <MemoryOverview fetchRuntime={fetchRuntime} />
 
       <section className="graph-trace-toolbar" aria-label="追踪一次记忆搜索">
         <div className="graph-trace-query">

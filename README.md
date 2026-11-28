@@ -89,7 +89,7 @@ bind_addr = "127.0.0.1"   # 只允许回环。0.0.0.0、::、公网地址会被�
 start_port = 9090
 ```
 
-不保存 API key，也不读 `~/.luckyagent/config.json`。
+桌面 WebView 发现 `lh-gui-api-key` 后迁入 Linux Secret Service。写入并读回成功才删除网页副本。两份不一致时只使用安全存储中的密钥。独立浏览器仍用原来的网页存储。壳不读 `~/.luckyagent/config.json`。
 
 日志：
 
