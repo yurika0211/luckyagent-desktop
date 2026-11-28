@@ -1,3 +1,4 @@
+import type { TokenUsage } from './messageMeta';
 export type DashboardStatus = {
   running?: boolean;
   addr?: string;
@@ -67,6 +68,8 @@ export type ProviderMessage = {
   tool_call_id?: string;
   tool_calls?: HistoryToolCall[];
   attachments?: RuntimeAttachment[];
+  created_at?: string;
+  usage?: TokenUsage;
 };
 
 export type SessionHistory = RuntimeSession & {
@@ -390,6 +393,10 @@ export type ChatMessage = {
   title: string;
   body: string;
   meta?: string;
+  /** ISO time from history, or the local time a live bubble was made. */
+  createdAt?: string;
+  /** Turn usage the runtime stored on the final assistant message. */
+  usage?: TokenUsage;
 };
 
 /** Live state of one tool call, merged from its `tool_call` and `tool_result` events. */

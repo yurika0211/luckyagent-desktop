@@ -50,6 +50,7 @@ function browserSocketProxy(): Plugin {
         if (url.pathname !== '/browser-ws') return;
         const target = upstreamSocket(url.searchParams.get('upstream') || '');
         const duplex = socket as Duplex;
+        duplex.on('error', () => undefined);
         if (!target) {
           duplex.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
           return;
@@ -93,6 +94,8 @@ function browserSocketProxy(): Plugin {
           duplex.write(responseHead.join('\r\n'));
           if (upHead.length) duplex.write(upHead);
           if (head.length) upSocket.write(head);
+          // A dropped tunnel (ECONNRESET, ETIMEDOUT) must close this pair, not crash the dev server.
+          upSocket.on('error', () => duplex.destroy());
           upSocket.pipe(duplex);
           duplex.pipe(upSocket);
         });

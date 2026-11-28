@@ -1224,7 +1224,8 @@ img.is-avatar {
 }
 
 .turn.user {
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
 }
 
 .user-bubble {
@@ -1870,27 +1871,102 @@ img.is-avatar {
   text-overflow: ellipsis;
 }
 
-.auto-scroll-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 9px;
-  border-radius: 999px;
-  font-size: 12px;
-  color: var(--text-3);
-  cursor: pointer;
-  user-select: none;
+/* Android composer "+": attachments, 扩写, 开始收集 and switches live in one menu. */
+.plus-menu-anchor {
+  position: relative;
 }
 
-.auto-scroll-toggle:hover {
+.plus-button svg {
+  transition: transform 160ms var(--ease);
+}
+
+.plus-button.is-open svg {
+  transform: rotate(45deg);
+}
+
+.plus-menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+}
+
+.plus-menu {
+  position: absolute;
+  left: -6px;
+  bottom: calc(100% + 10px);
+  z-index: 31;
+  display: flex;
+  flex-direction: column;
+  min-width: 208px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(20, 24, 14, 0.16);
+  animation: plus-menu-in 140ms var(--ease);
+}
+
+@keyframes plus-menu-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
+
+.plus-menu > button,
+.plus-menu-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.plus-menu > button:hover:not(:disabled),
+.plus-menu-toggle:hover {
   background: var(--hover);
 }
 
-.auto-scroll-toggle input[type="checkbox"] {
-  width: 13px;
-  height: 13px;
+.plus-menu > button:disabled {
+  color: var(--text-3);
+  cursor: default;
+}
+
+.plus-menu svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--text-2);
+}
+
+.plus-menu span {
+  flex: 1;
+}
+
+.plus-menu em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.plus-menu-toggle input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+.lucky-row {
+  gap: 2px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.lucky-label {
+  margin-right: 6px;
+  color: var(--accent);
 }
 
 .send-button {
@@ -4908,4 +4984,260 @@ details.settings-card[open] > summary {
   padding: 8px 12px;
   border-left: 2px solid var(--accent-soft);
   color: var(--text);
+}
+
+/* ---- Context side pane (Android ContextInspectSheet) ---- */
+.context-pane-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.context-pane-title small {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.context-body {
+  padding: 14px 16px 24px;
+}
+
+.context-usage strong {
+  font-size: 17px;
+}
+
+.context-usage .muted {
+  font-size: 12.5px;
+}
+
+.context-bar {
+  position: relative;
+  overflow: visible;
+}
+
+.context-threshold {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-3);
+}
+
+.context-block {
+  margin-top: 18px;
+}
+
+.context-block h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.context-block h4 {
+  margin: 10px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.context-block .muted {
+  margin: 2px 0 4px;
+  font-size: 12.5px;
+}
+
+.context-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.context-block-head h3 {
+  margin: 0;
+}
+
+.context-compact {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.context-compact .context-row {
+  border-bottom-color: color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.context-summary {
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+
+.context-summary summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.context-bucket .context-row {
+  border-bottom: 0;
+  padding-bottom: 3px;
+}
+
+.context-bucket-bar {
+  height: 4px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.context-bucket-bar > span {
+  display: block;
+  height: 100%;
+}
+
+.context-section-head > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-retained {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--accent);
+}
+
+.context-section-preview {
+  display: -webkit-box;
+  margin: 2px 0 6px;
+  font-size: 12px;
+  color: var(--text-3);
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Message time and run details (Android MessageMetadata) ---- */
+.message-meta {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.message-meta.end {
+  align-items: flex-end;
+  margin-right: 4px;
+}
+
+.message-meta.start {
+  align-items: flex-start;
+}
+
+.message-meta-toggle {
+  padding: 2px 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+.message-meta-toggle:hover {
+  color: var(--text-2);
+}
+
+.message-meta-rows {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 0;
+}
+
+.message-meta-rows > div {
+  display: flex;
+  gap: 10px;
+}
+
+.message-meta-rows dt {
+  min-width: 28px;
+}
+
+.message-meta-rows dd {
+  margin: 0;
+  color: var(--text-2);
+}
+
+/* ---- Day divider (Android dateRows) ---- */
+.day-divider {
+  display: flex;
+  justify-content: center;
+  margin: 18px 0 6px;
+}
+
+.day-divider span {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  background: color-mix(in srgb, var(--surface-2) calc(var(--op-card, 100) * 1%), transparent);
+}
+
+/* ---- Session drawer groups (Android sessionGroups) ---- */
+.session-group + .session-group {
+  margin-top: 2px;
+}
+
+.session-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  text-align: left;
+}
+
+.session-group-head:hover {
+  background: var(--hover);
+}
+
+.session-group-chevron {
+  display: inline-block;
+  width: 10px;
+  color: var(--text-3);
+  transition: transform 140ms var(--ease);
+}
+
+.session-group-head[aria-expanded="true"] .session-group-chevron {
+  transform: rotate(90deg);
+}
+
+.session-group-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-group-count {
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-group .chat-item {
+  margin-left: 10px;
+}
+
+.session-group-more {
+  margin: 2px 0 6px 22px;
+  font-size: 12px;
 }

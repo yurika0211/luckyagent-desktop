@@ -20,6 +20,8 @@ export type TimelineMessage = {
   /** True once a reasoning step has real model text, not a status placeholder. */
   reasoningHasContent?: boolean;
   round?: number;
+  createdAt?: string;
+  usage?: import('./messageMeta').TokenUsage;
   tool?: {
     name?: string;
     args?: string;

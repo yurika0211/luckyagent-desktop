@@ -1,5 +1,5 @@
 import { DASHBOARD_PATHS, dashboardFromLh } from './dashboardStats';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type {
   ActivityNote,
   ChatMessage,
@@ -31,6 +31,8 @@ import { Tasks } from './components/Tasks';
 import { Background } from './components/Background';
 import { ModelSwitch } from './components/ModelSwitch';
 import { ContextPanel, ContextUsageButton } from './components/ContextPanel';
+import { MessageMeta } from './components/MessageMeta';
+import { dayLabel, dayStarts, sessionGroups } from './messageMeta';
 import {
   ackCronDelivery,
   compactSession,
@@ -176,6 +178,41 @@ function IconPlus() {
   return (
     <svg {...stroke}>
       <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+function IconSpark() {
+  return (
+    <svg {...stroke}>
+      <path d="M12 4l1.8 4.6L18.5 10l-4.7 1.6L12 16l-1.8-4.4L5.5 10l4.7-1.4z" />
+      <path d="M18 16l.7 1.6 1.6.6-1.6.6L18 20.4l-.7-1.6-1.6-.6 1.6-.6z" />
+    </svg>
+  );
+}
+
+function IconCollect() {
+  return (
+    <svg {...stroke}>
+      <path d="M4 7h16M4 12h10M4 17h7" />
+      <path d="M17 14v6M14 17h6" />
+    </svg>
+  );
+}
+
+function IconBrain() {
+  return (
+    <svg {...stroke}>
+      <path d="M9 4.5a3 3 0 0 0-3 3v.3A3 3 0 0 0 4.5 13a3 3 0 0 0 2 4.5A3 3 0 0 0 12 18V6a2 2 0 0 0-3-1.5z" />
+      <path d="M15 4.5a3 3 0 0 1 3 3v.3a3 3 0 0 1 1.5 5.2 3 3 0 0 1-2 4.5A3 3 0 0 1 12 18" />
+    </svg>
+  );
+}
+
+function IconArrowDown() {
+  return (
+    <svg {...stroke}>
+      <path d="M12 5v14M6 13l6 6 6-6" />
     </svg>
   );
 }
@@ -640,6 +677,8 @@ function historyToBubbles(history?: ProviderMessage[]): Bubble[] {
       body,
       meta: 'history',
       attachments: bubbleAttachments(msg.attachments),
+      createdAt: msg.created_at,
+      usage: msg.usage,
     });
   }
   return bubbles;
@@ -660,8 +699,8 @@ const VIEW_TITLES: Record<WorkspaceView, string> = {
 };
 
 const SESSION_PAGE = 200;
-const SESSION_ROW = 52;
-const SESSION_OVERSCAN = 16;
+/** Rows a drawer group shows before 再显示; Worker groups can hold hundreds. */
+const SESSION_GROUP_PAGE = 40;
 
 /* ----------------------------------------------------------------- app */
 
@@ -730,6 +769,7 @@ export function App() {
   const [processNotice, setProcessNotice] = useState('');
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [plusOpen, setPlusOpen] = useState(false);
   const [copiedId, setCopiedId] = useState('');
   const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
   const [commands, setCommands] = useState<CommandSpec[]>([]);
@@ -759,7 +799,9 @@ export function App() {
   const [expanding, setExpanding] = useState(false);
   const [persona, setPersona] = useState('');
   const [restartOpen, setRestartOpen] = useState(false);
-  const [sessionWindowStart, setSessionWindowStart] = useState(0);
+  // Android drawer: groups start collapsed; the active session's group opens once.
+  const [openSessionGroups, setOpenSessionGroups] = useState<Set<string>>(() => new Set());
+  const [sessionGroupLimits, setSessionGroupLimits] = useState<Record<string, number>>({});
   const chatListRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const assistantDraftRef = useRef('');
@@ -900,7 +942,7 @@ export function App() {
   const chatTitle = activeSession?.title || session || DEFAULT_SESSION;
 
   function pushBubble(role: Bubble['role'], title: string, body: string, meta?: string, attachments?: Bubble['attachments']): string {
-    const next: Bubble = { id: makeId(role), role, title, body, meta: meta || nowLabel(), attachments };
+    const next: Bubble = { id: makeId(role), role, title, body, meta: meta || nowLabel(), attachments, createdAt: new Date().toISOString() };
     setMessages((prev) => [...prev, next].slice(-messageCapRef.current));
     return next.id;
   }
@@ -1102,8 +1144,6 @@ export function App() {
       });
       const next = Array.from(byID.values()).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
       setSessions(next);
-      setSessionWindowStart(0);
-      if (chatListRef.current) chatListRef.current.scrollTop = 0;
     } catch (error) {
       setSessionsError(String(error));
       pushActivity('error', '会话列表读不到', String(error));
@@ -1698,6 +1738,28 @@ export function App() {
     pushFeed('stopped');
   }
 
+  /**
+   * Live frames carry no token usage; the runtime stores it on the final
+   * assistant message. Read the tail of the history once the turn ends and
+   * copy usage and time onto the bubble, as Android's history reload does.
+   */
+  async function attachTurnUsage(bubbleId: string) {
+    const target = socketSessionRef.current || session.trim();
+    if (!target || lhDisabled) return;
+    try {
+      const response = await fetchRuntime(`/v1/sessions/${encodeURIComponent(target)}?limit=6`);
+      if (!response.ok) return;
+      const history = (await response.json()) as SessionHistory;
+      const last = [...(history.messages || [])].reverse().find((item) => item.role === 'assistant' && String(item.content || '').trim());
+      if (!last || (!last.usage && !last.created_at)) return;
+      setMessages((prev) => prev.map((item) => (
+        item.id === bubbleId ? { ...item, usage: last.usage || item.usage, createdAt: last.created_at || item.createdAt } : item
+      )));
+    } catch {
+      /* usage is decoration; the reply is already shown */
+    }
+  }
+
   function ensureAssistantBubble() {
     if (assistantBubbleRef.current) return assistantBubbleRef.current;
     const id = pushBubble('assistant', 'LuckyAgent', '', 'streaming');
@@ -1822,7 +1884,9 @@ export function App() {
         cancelStreamFlush();
         setLiveSummary('');
         const finalText = String(payload.full_response || assistantDraftRef.current || '').trim() || 'Done.';
-        updateBubble(ensureAssistantBubble(), finalText, 'done', bubbleAttachments(payload.attachments));
+        const finalId = ensureAssistantBubble();
+        updateBubble(finalId, finalText, 'done', bubbleAttachments(payload.attachments));
+        void attachTurnUsage(finalId);
         assistantDraftRef.current = '';
         assistantBubbleRef.current = null;
         setSocketState('connected');
@@ -2192,6 +2256,26 @@ export function App() {
   // Follow the live item so a running turn keeps updating in the side pane.
   const thinkingItem = thinkingOpen ? chatTimeline.find((item) => item.id === thinkingOpen.id) ?? thinkingOpen : null;
   const latestProcessId = [...chatTimeline].reverse().find((item) => item.kind === 'process')?.id;
+  const sessionGroupList = useMemo(() => sessionGroups(sessions), [sessions]);
+  const activeGroupKey = sessionGroupList.find((group) => group.sessions.some((item) => item.id === session))?.key;
+  useEffect(() => {
+    if (!activeGroupKey) return;
+    setOpenSessionGroups((prev) => (prev.has(activeGroupKey) ? prev : new Set(prev).add(activeGroupKey)));
+  }, [activeGroupKey]);
+  const dayMarks = useMemo(
+    () => dayStarts(chatTimeline.flatMap((item) => (item.kind === 'message' ? [{ id: item.id, createdAt: item.message.createdAt }] : []))),
+    [chatTimeline],
+  );
+  const withDay = (id: string, node: ReactNode) => {
+    const day = dayMarks.get(id);
+    if (!day) return node;
+    return (
+      <Fragment key={id}>
+        <div className="day-divider" role="separator"><span>{dayLabel(day)}</span></div>
+        {node}
+      </Fragment>
+    );
+  };
 
   const composerBox = (
     <div className="composer">
@@ -2219,28 +2303,12 @@ export function App() {
           <button className="text-button" type="button" onClick={() => setPendingQuote(null)}>取消引用</button>
         </div>
       ) : null}
-      {showsLuckyComposer(connected) ? (
-        <div className="composer-actions">
-          {luckyComposerActions(luckyActive).map((item) => (
-            <button className="ghost" type="button" key={item.command} onClick={() => sendLucky(item.command)}>{item.label}</button>
+      {showsLuckyComposer(connected) && luckyActive ? (
+        <div className="composer-actions lucky-row" role="group" aria-label="正在收集">
+          <span className="lucky-label">正在收集</span>
+          {luckyComposerActions(true).map((item) => (
+            <button className="text-button" type="button" key={item.command} onClick={() => sendLucky(item.command)}>{item.label}</button>
           ))}
-          <button
-            className="ghost"
-            type="button"
-            onClick={() => {
-              const next = nextThinkingEffort(thinkingEffort);
-              const request = modelEffortRequest(next);
-              if (!request || lhDisabled) return;
-              setThinkingEffort(next);
-              void fetchRuntime(request.path, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: request.body,
-              }).catch((error) => pushActivity('error', '思维强度没有保存', String(error)));
-            }}
-          >
-            思维 {thinkingEffort}
-          </button>
         </div>
       ) : null}
       {pendingApproval ? (
@@ -2318,24 +2386,91 @@ export function App() {
             style={{ display: 'none' }}
             onChange={handleFileSelect}
           />
-          <button className="icon-button" type="button" title="添加附件" onClick={() => fileInputRef.current?.click()}>
-            <IconClip />
-          </button>
-          <label className="auto-scroll-toggle" title="跟着最新一条消息">
-            <input type="checkbox" checked={autoScroll} onChange={(event) => setAutoScroll(event.target.checked)} />
-            <span>自动滚动</span>
-          </label>
-          {connected ? (
+          <div className="plus-menu-anchor">
             <button
-              className="ghost small"
+              className={`icon-button plus-button ${plusOpen ? 'is-open' : ''}`}
               type="button"
-              title="让模型把草稿扩写完整"
-              disabled={!composer.trim() || expanding || lhDisabled}
-              onClick={() => void expandComposer()}
+              title={plusOpen ? '收起' : '更多'}
+              aria-expanded={plusOpen}
+              aria-haspopup="menu"
+              onClick={() => setPlusOpen((open) => !open)}
             >
-              {expanding ? '正在扩写…' : '扩写'}
+              <IconPlus />
             </button>
-          ) : null}
+            {plusOpen ? (
+              <>
+                <div className="plus-menu-scrim" onClick={() => setPlusOpen(false)} />
+                <div className="plus-menu" role="menu" onKeyDown={(event) => event.key === 'Escape' && setPlusOpen(false)}>
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => {
+                      setPlusOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                  >
+                    <IconClip />
+                    <span>文件和图片</span>
+                  </button>
+                  {connected ? (
+                    <button
+                      role="menuitem"
+                      type="button"
+                      disabled={!composer.trim() || expanding || lhDisabled}
+                      title={composer.trim() ? '让模型把草稿扩写完整' : '先写点草稿'}
+                      onClick={() => {
+                        setPlusOpen(false);
+                        void expandComposer();
+                      }}
+                    >
+                      <IconSpark />
+                      <span>{expanding ? '正在扩写…' : '扩写'}</span>
+                    </button>
+                  ) : null}
+                  {showsLuckyComposer(connected) && !luckyActive ? (
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={() => {
+                        setPlusOpen(false);
+                        sendLucky('/lucky on');
+                      }}
+                    >
+                      <IconCollect />
+                      <span>开始收集</span>
+                    </button>
+                  ) : null}
+                  {connected ? (
+                    <button
+                      role="menuitem"
+                      type="button"
+                      disabled={lhDisabled}
+                      onClick={() => {
+                        const next = nextThinkingEffort(thinkingEffort);
+                        const request = modelEffortRequest(next);
+                        if (!request || lhDisabled) return;
+                        setThinkingEffort(next);
+                        void fetchRuntime(request.path, {
+                          method: 'PUT',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: request.body,
+                        }).catch((error) => pushActivity('error', '思维强度没有保存', String(error)));
+                      }}
+                    >
+                      <IconBrain />
+                      <span>思维强度</span>
+                      <em>{thinkingEffort}</em>
+                    </button>
+                  ) : null}
+                  <label className="plus-menu-toggle" role="menuitemcheckbox" aria-checked={autoScroll}>
+                    <IconArrowDown />
+                    <span>自动滚动</span>
+                    <input type="checkbox" checked={autoScroll} onChange={(event) => setAutoScroll(event.target.checked)} />
+                  </label>
+                </div>
+              </>
+            ) : null}
+          </div>
         </div>
         <div className="composer-trailing">
           {connected ? (
@@ -2344,6 +2479,11 @@ export function App() {
               loading={contextLoading}
               error={contextError}
               onClick={() => {
+                if (contextOpen && !thinkingOpen) {
+                  setContextOpen(false);
+                  return;
+                }
+                setThinkingOpen(null);
                 setContextOpen(true);
                 void refreshContext();
               }}
@@ -2535,7 +2675,7 @@ export function App() {
         </div>
 
         <div className="sidebar-label">
-          <span>最近</span>
+          <span>分类</span>
           <button className="text-button" type="button" onClick={() => void loadSessions()}>
             {sessionsLoading ? '同步中' : '同步'}
           </button>
@@ -2544,22 +2684,31 @@ export function App() {
         <div
           className="chat-list"
           ref={chatListRef}
-          onScroll={(event) => {
-            const start = Math.max(0, Math.floor(event.currentTarget.scrollTop / SESSION_ROW) - SESSION_OVERSCAN);
-            setSessionWindowStart((prev) => (prev === start ? prev : start));
-          }}
         >
           {sessionsError ? <div className="empty-line error-text">{sessionsError}</div> : null}
           {!sessionsLoading && !sessions.length ? <div className="empty-line">还没有会话</div> : null}
-          {(() => {
-            const visibleCount = Math.min(sessions.length, SESSION_OVERSCAN * 2 + 24);
-            const start = Math.min(sessionWindowStart, Math.max(0, sessions.length - visibleCount));
-            const end = Math.min(sessions.length, start + visibleCount);
-            const visible = sessions.slice(start, end);
+          {sessionGroupList.map((group) => {
+            const open = sessionQuery.trim() !== '' || openSessionGroups.has(group.key);
+            const limit = sessionGroupLimits[group.key] ?? SESSION_GROUP_PAGE;
+            const shown = open ? group.sessions.slice(0, limit) : [];
             return (
-              <>
-                <div style={{ height: start * SESSION_ROW }} />
-                {visible.map((item) => (
+              <section className="session-group" key={group.key}>
+                <button
+                  className="session-group-head"
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() => setOpenSessionGroups((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(group.key)) next.delete(group.key);
+                    else next.add(group.key);
+                    return next;
+                  })}
+                >
+                  <span className="session-group-chevron" aria-hidden="true">›</span>
+                  <span className="session-group-name">{group.name}</span>
+                  <span className="session-group-count">{group.sessions.length}</span>
+                </button>
+                {shown.map((item) => (
             <div className={`chat-item ${item.id === session ? 'active' : ''} ${item.pinned ? 'pinned' : ''}`} key={item.id}>
               {renamingSession === item.id ? (
                 <div className="chat-rename">
@@ -2662,10 +2811,18 @@ export function App() {
               )}
             </div>
                 ))}
-                <div style={{ height: Math.max(0, (sessions.length - end) * SESSION_ROW) }} />
-              </>
+                {open && group.sessions.length > shown.length ? (
+                  <button
+                    className="text-button session-group-more"
+                    type="button"
+                    onClick={() => setSessionGroupLimits((prev) => ({ ...prev, [group.key]: limit + SESSION_GROUP_PAGE }))}
+                  >
+                    再显示 {Math.min(SESSION_GROUP_PAGE, group.sessions.length - shown.length)} 个
+                  </button>
+                ) : null}
+              </section>
             );
-          })()}
+          })}
         </div>
       </aside>
 
@@ -2706,17 +2863,6 @@ export function App() {
               if (change.model) setModelLabel(change.model);
               if (change.effort) setThinkingEffort(change.effort);
             }}
-          />
-        ) : null}
-        {contextOpen ? (
-          <ContextPanel
-            inspect={contextInspect}
-            loading={contextLoading}
-            error={contextError}
-            compacting={compacting}
-            onRefresh={() => void refreshContext()}
-            onCompact={() => void runCompact()}
-            onClose={() => setContextOpen(false)}
           />
         ) : null}
         {restartOpen ? (
@@ -2874,7 +3020,7 @@ export function App() {
                       </button>
                     </div>
                   ) : null}
-                  {chatTimeline.map((item) => {
+                  {chatTimeline.map((item) => withDay(item.id, (() => {
                     if (item.kind === 'process') {
                       const responding = busy && item.id === latestProcessId;
                       const label = processFoldLabel({
@@ -2889,7 +3035,10 @@ export function App() {
                           className={`process-fold ${responding ? 'running' : ''}`}
                           type="button"
                           key={item.id}
-                          onClick={() => setThinkingOpen(item)}
+                          onClick={() => {
+                            setContextOpen(false);
+                            setThinkingOpen(item);
+                          }}
                         >
                           <span className="process-pulse" />
                           <span>{label}</span>
@@ -2925,6 +3074,7 @@ export function App() {
                               </div>
                             ) : null}
                           </div>
+                          <MessageMeta createdAt={msg.createdAt} align="end" />
                         </div>
                       );
                     }
@@ -2960,6 +3110,7 @@ export function App() {
                                 </button>
                               </div>
                             ) : null}
+                            {!streaming ? <MessageMeta createdAt={msg.createdAt} usage={msg.usage} /> : null}
                           </div>
                         </div>
                       );
@@ -2978,7 +3129,7 @@ export function App() {
                         </div>
                       </div>
                     );
-                  })}
+                  })()))}
                 </div>
               )}
             </div>
@@ -3090,6 +3241,20 @@ export function App() {
           </div>
         )}
       </main>
+          {view === 'chat' && contextOpen && !thinkingItem ? (
+            <ContextPanel
+              inspect={contextInspect}
+              loading={contextLoading}
+              error={contextError}
+              compacting={compacting}
+              wide={thinkingWide}
+              onToggleWide={() => setThinkingWide((prev) => !prev)}
+              onRefresh={() => void refreshContext()}
+              onCompact={() => void runCompact()}
+              onClose={() => setContextOpen(false)}
+              icons={{ expand: <IconExpandLeft />, collapse: <IconCollapseRight />, close: <IconClose />, refresh: <IconRefresh /> }}
+            />
+          ) : null}
           {view === 'chat' && thinkingItem && thinkingItem.kind === 'process' ? (
             <aside className={`thinking-pane ${thinkingWide ? 'is-wide' : ''}`} aria-label="思考过程">
               <div className="thinking-head">

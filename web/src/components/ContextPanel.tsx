@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { ContextInspect } from '../lhApi';
 
 // Labels from Android ChatScreen.kt contextStrategyLabel / contextCompactTriggerLabel.
@@ -62,18 +62,48 @@ export function ContextUsageButton({
   );
 }
 
+// Android ContextBucketOrder and bucket colors.
+const BUCKETS: Array<[string, string, string]> = [
+  ['system', '系统', '#356f42'],
+  ['history', '历史', '#3d6b8c'],
+  ['memory', '记忆', '#8a6a2f'],
+  ['rag', '检索', '#6e5a8a'],
+  ['tool_result', '工具', '#8c4e3a'],
+  ['user', '用户', '#4e7a55'],
+];
+
+// Android contextSectionLabel.
+const SECTION_LABELS: Record<string, string> = {
+  system_prompt: '系统提示',
+  tool_catalog: '工具目录',
+  history: '历史',
+  compact_summary: '压缩摘要',
+  core_memory: '核心记忆',
+  working_memory: '工作记忆',
+  session_history_memory: '会话记忆',
+  recent_context: '近期上下文',
+  rag: '检索',
+  skill_route: '技能路由',
+  attachment: '附件',
+  tool_result: '工具结果',
+  user: '用户',
+};
+
 type ContextPanelProps = {
   inspect: ContextInspect | null;
   loading: boolean;
   error: string;
   compacting: boolean;
+  wide: boolean;
+  onToggleWide: () => void;
   onRefresh: () => void;
   onCompact: () => void;
   onClose: () => void;
+  icons: { expand: ReactNode; collapse: ReactNode; close: ReactNode; refresh: ReactNode };
 };
 
-/** Android ContextInspectSheet as a desktop dialog, plus the compact action. */
-export function ContextPanel({ inspect, loading, error, compacting, onRefresh, onCompact, onClose }: ContextPanelProps) {
+/** Android ContextInspectSheet as a right side pane, like the thinking pane, plus the compact action. */
+export function ContextPanel({ inspect, loading, error, compacting, wide, onToggleWide, onRefresh, onCompact, onClose, icons }: ContextPanelProps) {
   const [openSection, setOpenSection] = useState<number | null>(null);
 
   useEffect(() => {
@@ -86,22 +116,27 @@ export function ContextPanel({ inspect, loading, error, compacting, onRefresh, o
 
   const usage = inspect?.usage;
   const ratioPct = Math.round((usage?.ratio ?? 0) * 100);
-  const buckets = Object.entries(usage?.buckets || {}).sort(([, a], [, b]) => (b.tokens || 0) - (a.tokens || 0));
+  const total = Math.max(1, usage?.total_tokens || 0);
+  const knownBuckets = new Set(BUCKETS.map(([key]) => key));
+  const extraBuckets = Object.entries(usage?.buckets || {}).filter(([key, bucket]) => !knownBuckets.has(key) && (bucket.tokens || 0) > 0);
   const windowRows: Array<[string, string]> = [];
   if (inspect?.strategy) windowRows.push(['策略', STRATEGY_LABELS[inspect.strategy] || inspect.strategy]);
   if (inspect?.sliding_window_size != null) windowRows.push(['滑动窗口', String(inspect.sliding_window_size)]);
   if (inspect?.max_conversation_turns != null) windowRows.push(['最大回合', String(inspect.max_conversation_turns)]);
   if (inspect?.memory_budget != null) windowRows.push(['记忆预算', full(inspect.memory_budget)]);
-  if (inspect?.summarize_threshold != null) windowRows.push(['压缩阈值', `${Math.round(inspect.summarize_threshold * 100)}%`]);
   if (inspect?.max_tokens) windowRows.push(['窗口上限', full(inspect.max_tokens)]);
   if (inspect?.reserved_tokens) windowRows.push(['保留给回复', full(inspect.reserved_tokens)]);
+
+  const threshold = inspect?.summarize_threshold ?? null;
+  const thresholdPct = threshold != null ? Math.round(threshold * 100) : null;
+  const untilCompact = threshold != null && usage ? Math.max(0, Math.round(threshold * (usage.available_tokens || 0)) - (usage.total_tokens || 0)) : null;
 
   const trace = (inspect?.compact_trace || null) as Record<string, unknown> | null;
   const traceRows: Array<[string, string]> = [];
   if (trace) {
     const num = (key: string) => (typeof trace[key] === 'number' ? (trace[key] as number) : null);
     if (trace.trigger) traceRows.push(['触发', TRIGGER_LABELS[String(trace.trigger)] || String(trace.trigger)]);
-    if (trace.created_at) traceRows.push(['时间', String(trace.created_at).replace('T', ' ').split('.')[0]]);
+    if (trace.created_at) traceRows.push(['时间', formatTraceTime(String(trace.created_at))]);
     const pre = num('pre_token_estimate');
     const post = num('post_token_estimate');
     if (pre != null) traceRows.push(['压缩前后', post == null ? full(pre) : `${full(pre)} → ${full(post)}`]);
@@ -112,41 +147,85 @@ export function ContextPanel({ inspect, loading, error, compacting, onRefresh, o
   }
 
   return (
-    <div className="modal-backdrop" role="presentation" onClick={onClose}>
-      <div className="modal context-panel" role="dialog" aria-modal="true" aria-labelledby="context-title" onClick={(event) => event.stopPropagation()}>
-        <header className="modal-head">
-          <div>
-            <h2 id="context-title">当前上下文</h2>
-            <p className="muted">本地估算，不是供应商账单</p>
-          </div>
-          <div className="panel-actions">
-            <button className="ghost" type="button" onClick={onRefresh} disabled={loading}>{loading ? '正在读取' : '刷新'}</button>
-            <button className="ghost" type="button" onClick={onCompact} disabled={compacting}>{compacting ? '正在压缩…' : '压缩'}</button>
-            <button className="ghost" type="button" onClick={onClose}>关闭</button>
-          </div>
-        </header>
+    <aside className={`thinking-pane context-pane ${wide ? 'is-wide' : ''}`} aria-label="当前上下文">
+      <div className="thinking-head">
+        <div className="context-pane-title">
+          <strong>当前上下文</strong>
+          <small>本地估算，不是供应商账单</small>
+        </div>
+        <span className="pane-head-actions">
+          <button className="icon-button" type="button" title={loading ? '正在读取' : '刷新'} onClick={onRefresh} disabled={loading} aria-busy={loading}>
+            {icons.refresh}
+          </button>
+          <button className="icon-button" type="button" title={wide ? '收窄' : '展开'} aria-pressed={wide} onClick={onToggleWide}>
+            {wide ? icons.collapse : icons.expand}
+          </button>
+          <button className="icon-button" type="button" title="关闭" onClick={onClose}>
+            {icons.close}
+          </button>
+        </span>
+      </div>
+      <div className="thinking-body context-body">
         {error ? <p className="error-text" role="alert">{error}</p> : null}
         {usage ? (
           <section className="context-usage">
             <div className="context-bar" aria-hidden="true">
               <span className={contextTone(inspect, '')} style={{ width: `${Math.min(100, ratioPct)}%` }} />
+              {thresholdPct != null ? <i className="context-threshold" style={{ left: `${Math.min(100, thresholdPct)}%` }} /> : null}
             </div>
             <p>
               <strong>{full(usage.total_tokens)}</strong> / {full(usage.available_tokens)} · {ratioPct}%
             </p>
             <p className="muted">剩余 {full(usage.headroom_tokens)} · {usage.message_count ?? 0} 条消息</p>
           </section>
-        ) : !loading && !error ? <p className="muted">还没有上下文数据</p> : null}
+        ) : loading ? <p className="muted">正在读取…</p> : !error ? <p className="muted">还没有上下文数据</p> : null}
 
-        {buckets.length ? (
+        <section className="context-block context-compact">
+          <div className="context-block-head">
+            <h3>压缩</h3>
+            <button className="ghost small" type="button" onClick={onCompact} disabled={compacting}>
+              {compacting ? '正在压缩…' : '现在压缩'}
+            </button>
+          </div>
+          {thresholdPct != null ? (
+            <p className="muted">
+              到 {thresholdPct}% 自动压缩{untilCompact != null ? (untilCompact > 0 ? `，还差 ${full(untilCompact)}` : '，已到阈值') : ''}
+            </p>
+          ) : null}
+          {traceRows.length ? (
+            <>
+              <h4>上次压缩</h4>
+              {traceRows.map(([label, value]) => (
+                <div className="context-row" key={label}><span>{label}</span><span>{value}</span></div>
+              ))}
+              {typeof trace?.summary === 'string' && trace.summary.trim() ? (
+                <details className="context-summary">
+                  <summary>摘要内容</summary>
+                  <pre className="runtime-preview">{trace.summary}</pre>
+                </details>
+              ) : null}
+            </>
+          ) : (
+            <p className="muted">这个会话还没压缩过</p>
+          )}
+        </section>
+
+        {usage ? (
           <section className="context-block">
             <h3>组成</h3>
-            {buckets.map(([name, bucket]) => (
-              <div className="context-row" key={name}>
-                <span>{name}</span>
-                <span>{full(bucket.tokens)} · {bucket.messages ?? 0}</span>
-              </div>
-            ))}
+            {[...BUCKETS, ...extraBuckets.map(([key]) => [key, key, '#7a7f70'] as [string, string, string])].map(([key, label, color]) => {
+              const bucket = usage.buckets?.[key] || { tokens: 0, messages: 0 };
+              const fraction = Math.min(1, (bucket.tokens || 0) / total);
+              return (
+                <div className="context-bucket" key={key}>
+                  <div className="context-row">
+                    <span>{label}</span>
+                    <span>{full(bucket.tokens)} · {bucket.messages ?? 0}</span>
+                  </div>
+                  <div className="context-bucket-bar"><span style={{ width: `${fraction * 100}%`, background: color }} /></div>
+                </div>
+              );
+            })}
           </section>
         ) : null}
 
@@ -159,34 +238,35 @@ export function ContextPanel({ inspect, loading, error, compacting, onRefresh, o
           </section>
         ) : null}
 
-        {traceRows.length ? (
-          <section className="context-block">
-            <h3>上次压缩</h3>
-            {traceRows.map(([label, value]) => (
-              <div className="context-row" key={label}><span>{label}</span><span>{value}</span></div>
-            ))}
-          </section>
-        ) : null}
-
         {inspect?.sections?.length ? (
           <section className="context-block">
             <h3>分段</h3>
             {inspect.sections.map((section, index) => {
               const key = section.index ?? index;
               const open = openSection === key;
+              const raw = section.label || section.role || section.bucket || '';
+              const body = open ? section.content || section.preview : section.preview;
               return (
                 <div className="context-section" key={key}>
                   <button className="context-row context-section-head" type="button" aria-expanded={open} onClick={() => setOpenSection(open ? null : key)}>
-                    <span>{section.label || section.role || section.bucket}</span>
-                    <span>{full(section.tokens)}</span>
+                    <span>{key + 1}. {SECTION_LABELS[raw] || raw || '其他'}</span>
+                    <span>{formatTokens(section.tokens)}</span>
                   </button>
-                  {open ? <pre className="runtime-preview">{section.content || section.preview}</pre> : null}
+                  {section.bucket === 'history' && trace ? <span className="context-retained">压缩后保留</span> : null}
+                  {body ? (open ? <pre className="runtime-preview">{body}</pre> : <p className="context-section-preview">{body}</p>) : null}
                 </div>
               );
             })}
           </section>
         ) : null}
       </div>
-    </div>
+    </aside>
   );
+}
+
+function formatTraceTime(raw: string): string {
+  const time = new Date(raw);
+  if (Number.isNaN(time.getTime())) return raw.replace('T', ' ').split('.')[0];
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${time.getMonth() + 1}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
 }
