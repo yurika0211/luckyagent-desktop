@@ -697,10 +697,6 @@ img.is-avatar {
   opacity: 1;
 }
 
-.chat-item.pinned .chat-title::before {
-  content: "📌 ";
-  font-size: 11px;
-}
 
 .file-attachment-row {
   display: flex;
@@ -4537,4 +4533,124 @@ details.settings-card[open] > summary {
   .appearance-card {
     flex-direction: column;
   }
+}
+
+/* ------------------------------------------- sidebar, Android-style */
+
+/* Rail and session list are two tones of the same paper; the list is the
+   lighter sheet, like the Android session drawer on a tablet. */
+.app.wide .sidebar {
+  background: var(--bg-side);
+}
+
+.session-pane {
+  background: color-mix(in srgb, var(--bg-side) 45%, var(--bg));
+  padding: 14px 12px;
+}
+
+.app.wide .brand-mark:not(img),
+.app.compact .brand-mark:not(img) {
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 20px;
+}
+
+.app.wide .brand-mark.is-avatar,
+.app.compact .brand-mark.is-avatar {
+  width: 40px;
+  height: 40px;
+}
+
+.app.wide .nav-label {
+  overflow-wrap: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 80px;
+  font-size: 11px;
+}
+
+.app.wide .nav-group {
+  margin: 10px 0 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.session-pane > .sidebar-head {
+  padding: 2px 4px 10px 8px;
+}
+
+.session-pane .brand-name {
+  font-size: 16px;
+}
+
+.pane-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.session-pane .sidebar-search {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.session-pane .sidebar-label {
+  padding: 2px 10px 6px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.chat-list {
+  gap: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.chat-item {
+  border-radius: 12px;
+}
+
+.chat-item.active {
+  background: var(--user-bubble);
+}
+
+.chat-item.active .chat-title {
+  font-weight: 600;
+}
+
+.chat-main {
+  padding: 9px 12px;
+}
+
+.chat-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.chat-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pin-mark {
+  display: inline-grid;
+  flex: none;
+  color: var(--accent);
+}
+
+.pin-mark svg {
+  width: 13px;
+  height: 13px;
 }

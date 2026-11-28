@@ -2456,6 +2456,18 @@ export function App() {
       <aside className="session-pane" aria-label="会话" aria-hidden={!sessionsFixed && !sessionsOverlay}>
         <div className="sidebar-head">
           <span className="brand-name">会话</span>
+          <span className="pane-head-actions">
+          <button
+            className="icon-button"
+            type="button"
+            title="新建会话"
+            onClick={() => {
+              setCompactPage(null);
+              void createSession();
+            }}
+          >
+            <IconPlus />
+          </button>
           {sessionsFixed ? (
             <button className="icon-button" type="button" title="收起会话" onClick={() => setSessionPaneExpanded(false)}>
               <IconPanel />
@@ -2465,18 +2477,8 @@ export function App() {
               <IconClose />
             </button>
           )}
+          </span>
         </div>
-        <button
-          className="new-chat"
-          type="button"
-          onClick={() => {
-            setCompactPage(null);
-            void createSession();
-          }}
-        >
-          <IconPlus />
-          <span>新建会话</span>
-        </button>
         <div className="sidebar-search">
           <IconSearch />
           <input
@@ -2558,13 +2560,16 @@ export function App() {
                       void loadSessionHistory(item.id);
                     }}
                   >
-                    <span className="chat-title">{item.title || item.id}</span>
+                    <span className="chat-title">
+                      {item.pinned ? <span className="pin-mark" aria-label="已置顶"><IconPin /></span> : null}
+                      <span className="chat-title-text">{item.title || item.id}</span>
+                    </span>
                     <span className="chat-meta">
                       {item.message_count ?? 0} 条 · {sessionAge(item.updated_at || item.created_at)}
                     </span>
                   </button>
                   <button
-                    className={`icon-button tiny chat-rename-button ${item.pinned ? 'visible' : ''}`}
+                    className="icon-button tiny chat-rename-button"
                     type="button"
                     title={item.pinned ? 'Unpin chat' : 'Pin chat'}
                     onClick={() => void pinSession(item.id, !item.pinned)}
