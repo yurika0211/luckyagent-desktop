@@ -22,6 +22,7 @@ import { Markdown } from './components/Markdown';
 import { Gateways } from './components/Gateways';
 import { Settings } from './components/Settings';
 import { BrowserPanel } from './components/BrowserPanel';
+import { SessionDialog } from './components/SessionDialog';
 import { ConnectionSettings } from './components/ConnectionSettings';
 import {
   activeEndpoint,
@@ -44,7 +45,7 @@ import { Background } from './components/Background';
 import { ModelSwitch } from './components/ModelSwitch';
 import { ContextPanel, ContextUsageButton } from './components/ContextPanel';
 import { MessageMeta } from './components/MessageMeta';
-import { dayLabel, dayStarts, sessionGroups } from './messageMeta';
+import { dayLabel, dayStarts, projectForSession, SESSION_GROUP_UNSORTED, sessionGroups, sessionProjects } from './messageMeta';
 import {
   ackCronDelivery,
   compactSession,
@@ -818,6 +819,9 @@ export function App() {
   const [dropActive, setDropActive] = useState(false);
   const [dropNotice, setDropNotice] = useState('');
   const [renamingSession, setRenamingSession] = useState<string | null>(null);
+  const [sessionDialog, setSessionDialog] = useState<
+    { mode: 'create'; group: string } | { mode: 'move'; id: string; title: string; group: string } | null
+  >(null);
   const [renameValue, setRenameValue] = useState('');
   const [confirmDeleteSession, setConfirmDeleteSession] = useState<string | null>(null);
   const [pendingQuote, setPendingQuote] = useState<MessageQuote | null>(null);
@@ -1333,16 +1337,25 @@ export function App() {
     }
   }
 
-  async function createSession() {
+  async function createSession(title = '', group = '') {
     try {
       const response = await fetchRuntime('/v1/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: '桌面会话' }),
+        body: JSON.stringify({ title: title.trim() || '桌面会话' }),
       });
       if (!response.ok) throw new Error(`create session ${response.status}`);
       const next = (await response.json()) as RuntimeSession;
       if (!next.id) throw new Error('runtime did not return a session id');
+      const project = projectForSession(group);
+      if (project) {
+        const moved = await fetchRuntime(`/v1/sessions/${encodeURIComponent(next.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project }),
+        });
+        if (!moved.ok) pushActivity('error', '放进分组失败', `${project} · ${moved.status}`);
+      }
       setSession(next.id);
       setView('chat');
       messageCapRef.current = MAX_MESSAGES;
@@ -1373,6 +1386,22 @@ export function App() {
     } finally {
       setRenamingSession(null);
       setRenameValue('');
+    }
+  }
+
+  async function moveSession(id: string, group: string) {
+    const project = projectForSession(group);
+    try {
+      const response = await fetchRuntime(`/v1/sessions/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project }),
+      });
+      if (!response.ok) throw new Error(`move session ${response.status}`);
+      setSessions((prev) => prev.map((item) => (item.id === id ? { ...item, project } : item)));
+      pushActivity('socket', '已移动分组', `${id} → ${project || SESSION_GROUP_UNSORTED}`);
+    } catch (error) {
+      pushActivity('error', '移动分组失败', String(error));
     }
   }
 
@@ -2760,7 +2789,7 @@ export function App() {
             title="新建会话"
             onClick={() => {
               setCompactPage(null);
-              void createSession();
+              setSessionDialog({ mode: 'create', group: '' });
             }}
           >
             <IconPlus />
@@ -2881,6 +2910,14 @@ export function App() {
                     onClick={() => void pinSession(item.id, !item.pinned)}
                   >
                     <IconPin />
+                  </button>
+                  <button
+                    className="icon-button tiny chat-rename-button"
+                    type="button"
+                    title="移动到分组"
+                    onClick={() => setSessionDialog({ mode: 'move', id: item.id, title: item.title || item.id, group: projectForSession(item.project) })}
+                  >
+                    <IconLayers />
                   </button>
                   <button
                     className="icon-button tiny chat-rename-button"
@@ -3100,7 +3137,7 @@ export function App() {
               )}
               <div className="popover-actions">
                 <button className="ghost" type="button" onClick={() => void loadSessionHistory()}>读取历史</button>
-                <button className="ghost" type="button" onClick={() => void createSession()}>新建会话</button>
+                <button className="ghost" type="button" onClick={() => setSessionDialog({ mode: 'create', group: '' })}>新建会话</button>
                 {desktopBridge()?.isElectron ? (
                   <p className="settings-desc" style={{ marginTop: 0 }}>
                     Desktop starts `lh serve` locally and auto-connects when healthy.
@@ -3390,6 +3427,21 @@ export function App() {
           </div>
         )}
       </main>
+          {sessionDialog ? (
+            <SessionDialog
+              mode={sessionDialog.mode}
+              title={sessionDialog.mode === 'move' ? sessionDialog.title : undefined}
+              initialGroup={sessionDialog.group}
+              projects={sessionProjects(sessions)}
+              onCancel={() => setSessionDialog(null)}
+              onSubmit={({ title, project }) => {
+                const dialog = sessionDialog;
+                setSessionDialog(null);
+                if (dialog.mode === 'create') void createSession(title, project);
+                else void moveSession(dialog.id, project);
+              }}
+            />
+          ) : null}
           {browserOpen ? (
             <BrowserPanel
               wide={browserWide}

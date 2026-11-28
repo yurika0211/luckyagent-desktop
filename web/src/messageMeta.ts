@@ -159,3 +159,23 @@ export function sessionGroups<T extends GroupableSession>(sessions: T[]): Sessio
   }
   return groups;
 }
+
+/**
+ * UiSafety.projectForNewSession: blank, 未分类 and the fixed group names mean
+ * "no project". Anything else is a user project name.
+ */
+export function projectForSession(groupName?: string | null): string {
+  const name = (groupName || '').trim();
+  if (!name || name === SESSION_GROUP_UNSORTED || name === SESSION_GROUP_PINNED || name === SESSION_GROUP_DELEGATED || name === SESSION_GROUP_WORKER) return '';
+  return name;
+}
+
+/** User project names A–Z, for the group picker. */
+export function sessionProjects(sessions: GroupableSession[]): string[] {
+  const names = new Set<string>();
+  for (const session of sessions) {
+    const name = projectForSession(session.project);
+    if (name) names.add(name);
+  }
+  return [...names].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+}

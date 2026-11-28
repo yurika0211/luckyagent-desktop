@@ -75,3 +75,12 @@ test('groups: pinned, Delegated, Worker, projects A–Z, 未分类 last; each se
   assert.deepEqual(groups.map((g) => g.sessions.map((s) => s.id)), [['pinned'], ['delegated'], ['worker'], ['alpha'], ['beta'], ['plain']]);
   assert.equal(groups.at(-1)?.key, 'project:<unsorted>');
 });
+
+test('group picker: fixed names mean no project; projects listed once, A–Z', async () => {
+  const { projectForSession, sessionProjects } = await import('./messageMeta.ts');
+  assert.equal(projectForSession(' 未分类 '), '');
+  assert.equal(projectForSession('Worker'), '');
+  assert.equal(projectForSession('置顶'), '');
+  assert.equal(projectForSession(' 工作 '), '工作');
+  assert.deepEqual(sessionProjects([{ id: 'a', project: 'beta' }, { id: 'b', project: 'Alpha' }, { id: 'c', project: 'beta' }, { id: 'd' }, { id: 'e', project: '未分类' }]), ['Alpha', 'beta']);
+});

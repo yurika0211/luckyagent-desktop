@@ -5502,3 +5502,26 @@ details.settings-card[open] > summary {
   color: var(--text-3);
   font-size: 11.5px;
 }
+
+/* ---- Session create / move dialog ---- */
+.session-dialog-sub {
+  margin: -4px 0 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-dialog-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 140px;
+  overflow: auto;
+}
+
+.session-dialog-chips .is-on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
