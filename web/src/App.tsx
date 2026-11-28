@@ -23,6 +23,7 @@ import { Gateways } from './components/Gateways';
 import { Settings } from './components/Settings';
 import { BrowserPanel } from './components/BrowserPanel';
 import { SessionDialog } from './components/SessionDialog';
+import { EditorPanel } from './components/EditorPanel';
 import { ConnectionSettings } from './components/ConnectionSettings';
 import {
   activeEndpoint,
@@ -487,6 +488,14 @@ function IconGlobe() {
   );
 }
 
+function IconCode() {
+  return (
+    <svg {...stroke}>
+      <path d="m8.5 8-4 4 4 4M15.5 8l4 4-4 4M13.5 5.5l-3 13" />
+    </svg>
+  );
+}
+
 function IconOpen() {
   return (
     <svg {...stroke}>
@@ -846,6 +855,11 @@ export function App() {
   const [contextOpen, setContextOpen] = useState(false);
   const [browserOpen, setBrowserOpen] = useState(() => readStored('lh-gui-browser-open') === '1');
   const [browserWide, setBrowserWide] = useState(true);
+  const [editorOpen, setEditorOpen] = useState(() => readStored('lh-gui-editor-open') === '1' && readStored('lh-gui-browser-open') !== '1');
+  const [editorWide, setEditorWide] = useState(true);
+  useEffect(() => {
+    writeStored('lh-gui-editor-open', editorOpen ? '1' : '0');
+  }, [editorOpen]);
   useEffect(() => {
     writeStored('lh-gui-browser-open', browserOpen ? '1' : '0');
   }, [browserOpen]);
@@ -2664,6 +2678,7 @@ export function App() {
                 }
                 setThinkingOpen(null);
                 setBrowserOpen(false);
+                setEditorOpen(false);
                 setContextOpen(true);
                 void refreshContext();
               }}
@@ -3049,11 +3064,28 @@ export function App() {
                 if (!browserOpen) {
                   setContextOpen(false);
                   setThinkingOpen(null);
+                  setEditorOpen(false);
                 }
                 setBrowserOpen(!browserOpen);
               }}
             >
               <IconGlobe />
+            </button>
+            <button
+              className={`icon-button ${editorOpen ? 'is-on' : ''}`}
+              type="button"
+              title={editorOpen ? '关闭文件' : '打开文件（编辑器）'}
+              aria-pressed={editorOpen}
+              onClick={() => {
+                if (!editorOpen) {
+                  setContextOpen(false);
+                  setThinkingOpen(null);
+                  setBrowserOpen(false);
+                }
+                setEditorOpen(!editorOpen);
+              }}
+            >
+              <IconCode />
             </button>
           </div>
         </header>
@@ -3243,6 +3275,7 @@ export function App() {
                           onClick={() => {
                             setContextOpen(false);
                             setBrowserOpen(false);
+                            setEditorOpen(false);
                             setThinkingOpen(item);
                           }}
                         >
@@ -3486,7 +3519,17 @@ export function App() {
               icons={{ expand: <IconExpandLeft />, collapse: <IconCollapseRight />, close: <IconClose />, refresh: <IconRefresh />, open: <IconOpen /> }}
             />
           ) : null}
-          {view === 'chat' && contextOpen && !thinkingItem && !browserOpen ? (
+          {editorOpen && !browserOpen ? (
+            <EditorPanel
+              fetchRuntime={fetchRuntime}
+              enabled={connected && !lhDisabled}
+              wide={editorWide}
+              onToggleWide={() => setEditorWide((prev) => !prev)}
+              onClose={() => setEditorOpen(false)}
+              icons={{ expand: <IconExpandLeft />, collapse: <IconCollapseRight />, close: <IconClose />, refresh: <IconRefresh /> }}
+            />
+          ) : null}
+          {view === 'chat' && contextOpen && !thinkingItem && !browserOpen && !editorOpen ? (
             <ContextPanel
               inspect={contextInspect}
               loading={contextLoading}
@@ -3500,7 +3543,7 @@ export function App() {
               icons={{ expand: <IconExpandLeft />, collapse: <IconCollapseRight />, close: <IconClose />, refresh: <IconRefresh /> }}
             />
           ) : null}
-          {view === 'chat' && thinkingItem && thinkingItem.kind === 'process' && !browserOpen ? (
+          {view === 'chat' && thinkingItem && thinkingItem.kind === 'process' && !browserOpen && !editorOpen ? (
             <aside className={`thinking-pane ${thinkingWide ? 'is-wide' : ''}`} aria-label="思考过程">
               <div className="thinking-head">
                 <strong>{thinkingPanelTitle(thinkingItem.steps)}</strong>

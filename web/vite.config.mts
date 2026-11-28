@@ -184,12 +184,12 @@ export default defineConfig({
     host: '127.0.0.1',
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:9090',
+        target: process.env.LH_DEV_API || 'http://127.0.0.1:9090',
         changeOrigin: true,
         ws: true,
       },
       '/lh-api': {
-        target: 'http://127.0.0.1:9090',
+        target: process.env.LH_DEV_API || 'http://127.0.0.1:9090',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/lh-api/, '/api'),
       },
