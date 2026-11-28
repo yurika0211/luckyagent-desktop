@@ -21,6 +21,7 @@ import type {
 import { Markdown } from './components/Markdown';
 import { Gateways } from './components/Gateways';
 import { Settings } from './components/Settings';
+import { BrowserPanel } from './components/BrowserPanel';
 import { ConnectionSettings } from './components/ConnectionSettings';
 import {
   activeEndpoint,
@@ -471,6 +472,15 @@ function IconTrash() {
   );
 }
 
+function IconGlobe() {
+  return (
+    <svg {...stroke}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5s1.1-6.1 3.4-8.5Z" />
+    </svg>
+  );
+}
+
 function IconOpen() {
   return (
     <svg {...stroke}>
@@ -822,6 +832,11 @@ export function App() {
   const [contextLoading, setContextLoading] = useState(false);
   const [contextError, setContextError] = useState('');
   const [contextOpen, setContextOpen] = useState(false);
+  const [browserOpen, setBrowserOpen] = useState(() => readStored('lh-gui-browser-open') === '1');
+  const [browserWide, setBrowserWide] = useState(true);
+  useEffect(() => {
+    writeStored('lh-gui-browser-open', browserOpen ? '1' : '0');
+  }, [browserOpen]);
   const [compacting, setCompacting] = useState(false);
   const [expanding, setExpanding] = useState(false);
   const [persona, setPersona] = useState('');
@@ -2583,6 +2598,7 @@ export function App() {
                   return;
                 }
                 setThinkingOpen(null);
+                setBrowserOpen(false);
                 setContextOpen(true);
                 void refreshContext();
               }}
@@ -2950,6 +2966,23 @@ export function App() {
               <h1>{view === 'chat' ? chatTitle : VIEW_TITLES[view]}</h1>
             </div>
           </div>
+          <div className="topbar-right">
+            <button
+              className={`icon-button ${browserOpen ? 'is-on' : ''}`}
+              type="button"
+              title={browserOpen ? '关闭浏览器' : '打开浏览器'}
+              aria-pressed={browserOpen}
+              onClick={() => {
+                if (!browserOpen) {
+                  setContextOpen(false);
+                  setThinkingOpen(null);
+                }
+                setBrowserOpen(!browserOpen);
+              }}
+            >
+              <IconGlobe />
+            </button>
+          </div>
         </header>
         {staleSnapshot ? <p className="stale-note main-stale-note">已加载内容不是最新状态。依赖服务的查询和写入已停用。</p> : null}
 
@@ -3136,6 +3169,7 @@ export function App() {
                           key={item.id}
                           onClick={() => {
                             setContextOpen(false);
+                            setBrowserOpen(false);
                             setThinkingOpen(item);
                           }}
                         >
@@ -3356,7 +3390,15 @@ export function App() {
           </div>
         )}
       </main>
-          {view === 'chat' && contextOpen && !thinkingItem ? (
+          {browserOpen ? (
+            <BrowserPanel
+              wide={browserWide}
+              onToggleWide={() => setBrowserWide((prev) => !prev)}
+              onClose={() => setBrowserOpen(false)}
+              icons={{ expand: <IconExpandLeft />, collapse: <IconCollapseRight />, close: <IconClose />, refresh: <IconRefresh />, open: <IconOpen /> }}
+            />
+          ) : null}
+          {view === 'chat' && contextOpen && !thinkingItem && !browserOpen ? (
             <ContextPanel
               inspect={contextInspect}
               loading={contextLoading}
@@ -3370,7 +3412,7 @@ export function App() {
               icons={{ expand: <IconExpandLeft />, collapse: <IconCollapseRight />, close: <IconClose />, refresh: <IconRefresh /> }}
             />
           ) : null}
-          {view === 'chat' && thinkingItem && thinkingItem.kind === 'process' ? (
+          {view === 'chat' && thinkingItem && thinkingItem.kind === 'process' && !browserOpen ? (
             <aside className={`thinking-pane ${thinkingWide ? 'is-wide' : ''}`} aria-label="思考过程">
               <div className="thinking-head">
                 <strong>{thinkingPanelTitle(thinkingItem.steps)}</strong>

@@ -5398,3 +5398,107 @@ details.settings-card[open] > summary {
   font-size: 13px;
   color: var(--text-2);
 }
+
+/* ---- Browser pane: address bar over an iframe ---- */
+.icon-button.is-on {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.thinking-pane.browser-pane.is-wide {
+  flex-basis: min(760px, 55vw);
+  width: min(760px, 55vw);
+}
+
+.browser-pane {
+  position: relative;
+}
+
+.browser-head {
+  gap: 8px;
+}
+
+.browser-bar {
+  flex: 1;
+  min-width: 0;
+}
+
+.browser-bar input {
+  width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.browser-bar input:focus {
+  border-color: var(--accent);
+}
+
+.browser-progress {
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: browser-progress 1.1s linear infinite;
+}
+
+@keyframes browser-progress {
+  from { background-position: -40% 0; }
+  to { background-position: 140% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-progress { animation: none; background: var(--accent); opacity: 0.5; }
+}
+
+.browser-error {
+  margin: 8px 14px 0;
+}
+
+.browser-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.browser-frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
+
+.browser-empty {
+  flex: 1;
+  padding: 24px 18px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.browser-empty ul {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.browser-empty li button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-hint {
+  margin: 0;
+  padding: 6px 14px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--text-3);
+  font-size: 11.5px;
+}
