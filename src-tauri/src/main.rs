@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use lh_host::collector::Collector;
+use lh_host::collector::{Collector, GrantClient};
 use lh_host::secret_store::{write_and_read_back, SecretStore, SessionSecret};
 use lh_host::{try_lock_instance, InstanceLock, LaunchClaim, ProcessEnv, Session, SessionKind};
 use luckyagent_desktop::remote_bridge;
