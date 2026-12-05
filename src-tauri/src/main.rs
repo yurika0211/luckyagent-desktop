@@ -133,6 +133,9 @@ fn main() {
             if let RunEvent::WindowEvent { label, event, .. } = &event {
                 if label == "main" {
                     if let tauri::WindowEvent::Focused(focused) = event {
+                        if std::env::var("LUCKYAGENT_BEHAVIOR_E2E").ok().as_deref() == Some("1") {
+                            eprintln!("behavior-e2e focused={focused}");
+                        }
                         if let Some(state) = app.try_state::<HostState>() {
                             let collector = state.focus.clone();
                             let label = label.clone();

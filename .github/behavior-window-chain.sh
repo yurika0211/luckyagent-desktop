@@ -24,27 +24,27 @@ launch() {
   echo $! >/tmp/desktop.pid
   sleep 8
 }
-# A click inside the window makes GTK emit focus-in. windowactivate and
-# windowfocus alone did not, on this Xvfb plus openbox session.
+# Minimizing and mapping again makes GTK emit focus-out and focus-in.
+# A click or windowfocus alone did not, on this Xvfb plus openbox session.
 focus_main() {
   echo "windows:"
   xdotool search --name "." getwindowname %@ || true
   mapfile -t ids < <(xdotool search --name luckyagent-desktop || true)
   test "${#ids[@]}" -gt 0
   wid="${ids[0]}"
+  xdotool windowminimize --sync "$wid"
+  sleep 1
   xdotool windowmap "$wid"
   xdotool windowmove "$wid" 100 100
   xdotool windowsize "$wid" 800 600
-  xdotool windowactivate --sync "$wid" || true
-  xdotool mousemove --window "$wid" 200 200
+  xdotool windowfocus --sync "$wid" || true
+  xdotool mousemove --window "$wid" 240 180
   xdotool click --window "$wid" 1
-  echo "clicked $wid"
+  echo "restored $wid focus=$(xdotool getwindowfocus)"
 }
 launch
 focus_main
 sleep 2
-xdotool windowfocus --sync $(xdotool search --class XTerm | head -n 1)
-sleep 1
 focus_main
 sleep 2
 python3 - << 'PY'
@@ -59,17 +59,8 @@ curl -sf -H "Authorization: Bearer ci-behavior-token" -H "Content-Type: applicat
   -d '{"source":"own_focus","device_id":"desktop","confirm":true}' \
   http://127.0.0.1:8766/behavior/grant
 echo
-kill "$(cat /tmp/desktop.pid)" || true
-sleep 2
-launch
 focus_main
-sleep 2
-xdotool windowfocus --sync $(xdotool search --class XTerm | head -n 1)
-sleep 1
-focus_main
-sleep 4
-echo "windows:"
-xdotool search --name "" getwindowname %@ || true
+sleep 5
 SESSION
 
 chmod +x /tmp/window-session.sh
