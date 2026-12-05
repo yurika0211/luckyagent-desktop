@@ -104,7 +104,7 @@ jobs:
           LUCKYAGENT_BEHAVIOR_E2E_PROVIDER: /tmp/behavior-e2e/calls.jsonl
           LUCKYAGENT_BEHAVIOR_E2E_SCENARIOS: "1"
         run: |
-          sudo apt-get install -y golang-go xdotool openbox xterm
+          sudo apt-get install -y golang-go xdotool openbox xterm x11-utils
           git clone --depth 1 --branch feat/issue-49-behavior-store https://github.com/yurika0211/luckyagent-runtime.git /tmp/luckyagent-runtime
           (cd /tmp/luckyagent-runtime && go build -o /tmp/behavior-e2e-bin ./cmd/behavior-e2e)
           /tmp/behavior-e2e-bin >/tmp/behavior-runtime.log 2>&1 &
