@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
+pub mod collector;
 pub mod secret_store;
 
 pub const DEFAULT_BIND: &str = "127.0.0.1";
