@@ -8,3 +8,4 @@ rust-version = "1.77.2"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+zbus = { version = "5.16.0", features = ["blocking-api"] }

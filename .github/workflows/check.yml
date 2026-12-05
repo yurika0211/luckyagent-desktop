@@ -106,7 +106,7 @@ jobs:
           # Pinned. A moving branch tip is not an acceptance input.
           LUCKYAGENT_RUNTIME_SHA: 21667f8f46ee0a595fd44f6b31e17bf27b940b92
         run: |
-          sudo apt-get install -y golang-go xdotool openbox xterm x11-utils sqlite3
+          sudo apt-get install -y golang-go xdotool openbox xterm x11-utils sqlite3 at-spi2-core dbus
           git clone --depth 1 https://github.com/yurika0211/luckyagent-runtime.git /tmp/luckyagent-runtime
           git -C /tmp/luckyagent-runtime fetch --depth 1 origin "$LUCKYAGENT_RUNTIME_SHA"
           git -C /tmp/luckyagent-runtime checkout --detach "$LUCKYAGENT_RUNTIME_SHA"

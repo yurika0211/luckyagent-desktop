@@ -128,6 +128,29 @@ fn main() {
             if std::env::var("LUCKYAGENT_BEHAVIOR_E2E").ok().as_deref() == Some("1") {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
+                    let click = window.clone();
+                    thread::spawn(move || {
+                        // The window regression writes one button label. The
+                        // page runs that button's onClick. A direct grant POST
+                        // is not this path.
+                        let path = "/tmp/behavior-e2e-click";
+                        loop {
+                            thread::sleep(Duration::from_millis(200));
+                            let Ok(label) = std::fs::read_to_string(path) else {
+                                continue;
+                            };
+                            let label = label.trim();
+                            if label.is_empty() {
+                                continue;
+                            }
+                            let _ = std::fs::write(path, "");
+                            let quoted = serde_json::to_string(label).unwrap_or_else(|_| "\"\"".to_string());
+                            let script = format!(
+                                "(function(){{var want={quoted};function find(){{var nodes=document.querySelectorAll('button');for(var i=0;i<nodes.length;i++){{if((nodes[i].textContent||'').trim()===want)return nodes[i];}}return null;}}var found=find();if(found){{found.click();return;}}var chip=document.querySelector('button.status-chip');if(chip)chip.click();setTimeout(function(){{var again=find();if(again)again.click();}},50);}})()"
+                            );
+                            let _ = click.eval(script);
+                        }
+                    });
                 }
                 // SIGUSR1 replays the last focus with the same event_id.
                 // A second map would mint a new id and would not be a duplicate.

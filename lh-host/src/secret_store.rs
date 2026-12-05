@@ -4,10 +4,13 @@
 //! desktop client key. The secret bytes are never written to logs.
 //!
 //! gnome-keyring deletes an OpenSession object when the client connection
-//! that created it closes. Read and write therefore run OpenSession and the
-//! call that uses it inside one Python D-Bus process.
+//! that created it closes. OpenSession and the call that uses the session
+//! therefore share one zbus connection.
 
-use std::process::Command;
+use std::collections::HashMap;
+
+use zbus::blocking::Connection;
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
 const BUS: &str = "org.freedesktop.secrets";
 const COLLECTION: &str = "/org/freedesktop/secrets/aliases/default";
@@ -56,6 +59,9 @@ impl SecretStore for MemorySecret {
     }
 
     fn write(&self, secret: &str) -> Result<(), SecretError> {
+        if secret.chars().any(|ch| ch.is_control()) {
+            return Err(SecretError::Unavailable("secret contains control characters".into()));
+        }
         *self.value.lock().unwrap_or_else(|err| err.into_inner()) = Some(secret.to_string());
         Ok(())
     }
@@ -66,123 +72,170 @@ impl SecretStore for MemorySecret {
     }
 }
 
-/// Session-bus Secret Service. One Python process owns the secret session.
+/// Session-bus Secret Service. One zbus connection owns the secret session.
 #[derive(Debug, Default)]
 pub struct SessionSecret;
 
 impl SecretStore for SessionSecret {
     fn read(&self) -> Result<Option<String>, SecretError> {
-        let output = python_secret("read", None)?;
-        if output == "MISSING" {
-            return Ok(None);
-        }
-        Ok(Some(output))
+        with_keyring(|keyring| {
+            let found = keyring.items()?;
+            let Some(path) = found.into_iter().next() else {
+                return Ok(None);
+            };
+            let opened = keyring.open_session()?;
+            let value = keyring.get_secret(&path, &opened)?;
+            let _ = keyring.close_session(&opened);
+            Ok(Some(value))
+        })
     }
 
     fn write(&self, secret: &str) -> Result<(), SecretError> {
         if secret.chars().any(|ch| ch.is_control()) {
             return Err(SecretError::Unavailable("secret contains control characters".into()));
         }
-        let output = python_secret("write", Some(secret))?;
-        if output != "OK" {
-            return Err(SecretError::Unavailable(output));
-        }
-        Ok(())
+        // Create the replacement before deleting the previous item. A failed
+        // CreateItem leaves the old secret in the collection.
+        with_keyring(|keyring| {
+            let opened = keyring.open_session()?;
+            let created = keyring.create_item(&opened, secret.as_bytes())?;
+            let _ = keyring.close_session(&opened);
+            if !created {
+                return Err(SecretError::Unavailable("collection is locked".into()));
+            }
+            Ok(())
+        })
     }
 
     fn delete(&self) -> Result<(), SecretError> {
-        let output = python_secret("delete", None)?;
-        if output != "OK" {
-            return Err(SecretError::Unavailable(output));
+        with_keyring(|keyring| {
+            for path in keyring.items()? {
+                keyring.delete_item(&path)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+struct Keyring {
+    connection: Connection,
+}
+
+fn with_keyring<T>(body: impl FnOnce(&Keyring) -> Result<T, SecretError>) -> Result<T, SecretError> {
+    let connection = Connection::session().map_err(|err| SecretError::Unavailable(err.to_string()))?;
+    body(&Keyring { connection })
+}
+
+impl Keyring {
+    fn items(&self) -> Result<Vec<OwnedObjectPath>, SecretError> {
+        let attributes = HashMap::from([(ATTR, "api-key")]);
+        self.connection
+            .call_method(
+                Some(BUS),
+                COLLECTION,
+                Some("org.freedesktop.Secret.Collection"),
+                "SearchItems",
+                &(attributes,),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?
+            .body()
+            .deserialize()
+            .map_err(|err| SecretError::Unavailable(err.to_string()))
+    }
+
+    fn open_session(&self) -> Result<OwnedObjectPath, SecretError> {
+        let reply = self
+            .connection
+            .call_method(
+                Some(BUS),
+                "/org/freedesktop/secrets",
+                Some("org.freedesktop.Secret.Service"),
+                "OpenSession",
+                &("plain", Value::new("")),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        let (_output, path): (OwnedValue, OwnedObjectPath) = reply
+            .body()
+            .deserialize()
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        let text = path.as_str();
+        if !text.starts_with("/org/freedesktop/secrets/session/") || text.ends_with("/default") {
+            return Err(SecretError::Unavailable("secret session was not opened".into()));
         }
+        Ok(path)
+    }
+
+    fn close_session(&self, session: &ObjectPath<'_>) -> Result<(), SecretError> {
+        self.connection
+            .call_method(
+                Some(BUS),
+                session,
+                Some("org.freedesktop.Secret.Session"),
+                "Close",
+                &(),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        Ok(())
+    }
+
+    fn get_secret(&self, item: &ObjectPath<'_>, session: &ObjectPath<'_>) -> Result<String, SecretError> {
+        let reply = self
+            .connection
+            .call_method(
+                Some(BUS),
+                item,
+                Some("org.freedesktop.Secret.Item"),
+                "GetSecret",
+                &(session,),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        let (_session, _parameters, bytes, _content_type): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) = reply
+            .body()
+            .deserialize()
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        String::from_utf8(bytes).map_err(|_| SecretError::Unavailable("secret is not utf-8".into()))
+    }
+
+    fn create_item(&self, session: &ObjectPath<'_>, secret: &[u8]) -> Result<bool, SecretError> {
+        let mut properties: HashMap<&str, Value> = HashMap::new();
+        properties.insert("org.freedesktop.Secret.Item.Label", Value::new(LABEL));
+        let attributes = HashMap::from([(ATTR, "api-key")]);
+        properties.insert("org.freedesktop.Secret.Item.Attributes", Value::new(attributes));
+        let wrapped = (session, Vec::<u8>::new(), secret, "text/plain");
+        let reply = self
+            .connection
+            .call_method(
+                Some(BUS),
+                COLLECTION,
+                Some("org.freedesktop.Secret.Collection"),
+                "CreateItem",
+                &(properties, wrapped, true),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        let (_item, prompt): (OwnedObjectPath, OwnedObjectPath) = reply
+            .body()
+            .deserialize()
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        let prompt = prompt.as_str();
+        let locked = prompt.contains("/org/freedesktop/secrets/prompt/")
+            && !prompt.ends_with("/p0")
+            && prompt != "/";
+        Ok(!locked)
+    }
+
+    fn delete_item(&self, item: &ObjectPath<'_>) -> Result<(), SecretError> {
+        self.connection
+            .call_method(
+                Some(BUS),
+                item,
+                Some("org.freedesktop.Secret.Item"),
+                "Delete",
+                &(),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
         Ok(())
     }
 }
-
-fn python_secret(action: &str, secret: Option<&str>) -> Result<String, SecretError> {
-    let mut command = Command::new("python3");
-    command
-        .arg("-c")
-        .arg(PYTHON_SECRET)
-        .arg(action)
-        .env("LUCKYAGENT_SECRET_BUS", BUS)
-        .env("LUCKYAGENT_SECRET_COLLECTION", COLLECTION)
-        .env("LUCKYAGENT_SECRET_ATTR", ATTR)
-        .env("LUCKYAGENT_SECRET_LABEL", LABEL);
-    if let Some(secret) = secret {
-        command.env("LUCKYAGENT_SECRET_VALUE", secret);
-    } else {
-        command.env_remove("LUCKYAGENT_SECRET_VALUE");
-    }
-    let output = command
-        .output()
-        .map_err(|err| SecretError::Unavailable(err.to_string()))?;
-    if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(SecretError::Unavailable(if detail.is_empty() {
-            "secret service unavailable".into()
-        } else {
-            detail
-        }));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-const PYTHON_SECRET: &str = r#"
-import os, sys
-import dbus
-bus_name = os.environ["LUCKYAGENT_SECRET_BUS"]
-collection_path = os.environ["LUCKYAGENT_SECRET_COLLECTION"]
-attr = os.environ["LUCKYAGENT_SECRET_ATTR"]
-label = os.environ["LUCKYAGENT_SECRET_LABEL"]
-action = sys.argv[1]
-bus = dbus.SessionBus()
-service = dbus.Interface(bus.get_object(bus_name, "/org/freedesktop/secrets"), "org.freedesktop.Secret.Service")
-collection = dbus.Interface(bus.get_object(bus_name, collection_path), "org.freedesktop.Secret.Collection")
-
-def items():
-    return list(collection.SearchItems({attr: "api-key"}))
-
-def session():
-    _output, path = service.OpenSession("plain", dbus.String("", variant_level=1))
-    text = str(path)
-    if not text.startswith("/org/freedesktop/secrets/session/") or text.endswith("/default"):
-        raise SystemExit("secret session was not opened")
-    return path
-
-if action == "read":
-    found = items()
-    if not found:
-        print("MISSING")
-    else:
-        opened = session()
-        item = dbus.Interface(bus.get_object(bus_name, found[0]), "org.freedesktop.Secret.Item")
-        value = bytes(item.GetSecret(opened)[2]).decode("utf-8")
-        dbus.Interface(bus.get_object(bus_name, opened), "org.freedesktop.Secret.Session").Close()
-        sys.stdout.write(value)
-elif action == "write":
-    for path in items():
-        dbus.Interface(bus.get_object(bus_name, path), "org.freedesktop.Secret.Item").Delete()
-    opened = session()
-    secret = os.environ["LUCKYAGENT_SECRET_VALUE"].encode()
-    props = dbus.Dictionary({
-        "org.freedesktop.Secret.Item.Label": label,
-        "org.freedesktop.Secret.Item.Attributes": dbus.Dictionary({attr: "api-key"}, signature="ss"),
-    }, signature="sv")
-    wrapped = dbus.Struct((dbus.ObjectPath(opened), dbus.ByteArray(b""), dbus.ByteArray(secret), "text/plain"), signature="oayays")
-    _item, prompt = collection.CreateItem(props, wrapped, True)
-    dbus.Interface(bus.get_object(bus_name, opened), "org.freedesktop.Secret.Session").Close()
-    prompt = str(prompt)
-    if "/org/freedesktop/secrets/prompt/" in prompt and not prompt.endswith("/p0") and prompt != "/":
-        raise SystemExit("collection is locked")
-    print("OK")
-elif action == "delete":
-    for path in items():
-        dbus.Interface(bus.get_object(bus_name, path), "org.freedesktop.Secret.Item").Delete()
-    print("OK")
-else:
-    raise SystemExit("unknown secret action")
-"#;
 
 #[cfg(test)]
 mod tests {
@@ -220,5 +273,16 @@ mod tests {
         let opened = "/org/freedesktop/secrets/session/s4427";
         assert!(opened.starts_with("/org/freedesktop/secrets/session/"));
         assert!(!opened.ends_with("/default"));
+    }
+
+    #[test]
+    fn a_failed_replacement_does_not_require_deleting_the_old_item_first() {
+        // CreateItem replace=true is the write. The previous item stays until
+        // the service accepts the new bytes.
+        let store = MemorySecret::default();
+        store.write("old-key").unwrap();
+        let err = write_and_read_back(&store, "new\nkey");
+        assert!(err.is_err());
+        assert_eq!(store.read().unwrap().as_deref(), Some("old-key"));
     }
 }
