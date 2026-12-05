@@ -78,6 +78,9 @@ struct CollectorInner {
     wayland_title_available: bool,
     focus: Vec<FocusEvent>,
     next_event: u64,
+    /// Last event this process noted, including one already acknowledged.
+    /// An acceptance replay uses this id. A new focus mints another id.
+    last_noted: Option<FocusEvent>,
 }
 
 impl Collector {
@@ -98,6 +101,7 @@ impl Collector {
                 wayland_title_available,
                 focus: Vec::new(),
                 next_event: 1,
+                last_noted: None,
             })),
         }
     }
@@ -132,15 +136,22 @@ impl Collector {
             .unwrap_or(0);
         let event_id = format!("own-focus-{}-{}", stamp, inner.next_event);
         inner.next_event = inner.next_event.saturating_add(1);
-        inner.focus.push(FocusEvent {
+        let event = FocusEvent {
             event_id,
             app_id: "lucky-agent".to_string(),
             focused,
             summary,
             grant_generation: generation,
             attempts: 0,
-        });
+        };
+        inner.last_noted = Some(event.clone());
+        inner.focus.push(event);
         true
+    }
+
+    /// The last noted focus, still carrying its original event_id after an ack.
+    pub fn last_noted_focus(&self) -> Option<FocusEvent> {
+        self.inner.lock().expect("collector lock").last_noted.clone()
     }
 
     pub fn own_focus_events(&self) -> Vec<FocusEvent> {

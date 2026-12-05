@@ -53,7 +53,12 @@ fn main() {
     };
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![save_desktop_key, restart_desktop_lh])
+        .invoke_handler(tauri::generate_handler![
+            save_desktop_key,
+            restart_desktop_lh,
+            authorize_own_window_focus,
+            revoke_own_window_focus
+        ])
         .on_page_load(|webview, payload| {
             let Some(window) = webview.app_handle().get_webview_window(webview.label()) else {
                 return;
@@ -124,6 +129,27 @@ fn main() {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
                 }
+                // SIGUSR1 replays the last focus with the same event_id.
+                // A second map would mint a new id and would not be a duplicate.
+                let state = app.state::<HostState>();
+                let collector = state.focus.clone();
+                let base = state.api_base.lock().ok().and_then(|slot| slot.clone());
+                let token = state.api_key.lock().ok().and_then(|slot| slot.clone());
+                thread::spawn(move || {
+                    let mut signals = signal_hook::iterator::Signals::new([signal_hook::consts::SIGUSR1])
+                        .expect("sigusr1");
+                    for _ in signals.forever() {
+                        let Some(event) = collector.last_noted_focus() else {
+                            eprintln!("behavior-e2e replay=none");
+                            continue;
+                        };
+                        let client = RuntimeGrant::from_session(base.clone(), token.clone());
+                        match client.submit_focus(&event) {
+                            Ok(()) => eprintln!("behavior-e2e replay={}", event.event_id),
+                            Err(err) => eprintln!("behavior-e2e replay-error={err}"),
+                        }
+                    }
+                });
             }
             Ok(())
         })
@@ -140,8 +166,18 @@ fn main() {
                             let collector = state.focus.clone();
                             let label = label.clone();
                             let focused = *focused;
+                            let base = state
+                                .api_base
+                                .lock()
+                                .ok()
+                                .and_then(|slot| slot.clone());
+                            let token = state
+                                .api_key
+                                .lock()
+                                .ok()
+                                .and_then(|slot| slot.clone());
                             thread::spawn(move || {
-                                let client = RuntimeGrant::from_env();
+                                let client = RuntimeGrant::from_session(base, token);
                                 let _ = lh_host::collector::on_main_window_focus_with_client(
                                     &collector,
                                     &client,
@@ -175,14 +211,27 @@ fn main() {
 /// positive generation is a refusal.
 struct RuntimeGrant {
     base: String,
+    token: String,
 }
 
 impl RuntimeGrant {
-    fn from_env() -> Self {
+    /// The behavior ingress defaults to the runtime listen address. It is a
+    /// different port from the lh HTTP API, so the session base is not used.
+    /// The bearer is the desktop secret saved from the connection popover.
+    /// An acceptance run may still name either value through the environment.
+    fn from_session(_base: Option<String>, token: Option<String>) -> Self {
         let base = std::env::var("LUCKYAGENT_BEHAVIOR_URL")
-            .unwrap_or_else(|_| "http://127.0.0.1:8766".to_string());
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "http://127.0.0.1:8766".to_string());
+        let token = std::env::var("LUCKYAGENT_BEHAVIOR_TOKEN")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .or(token)
+            .unwrap_or_default();
         Self {
             base: base.trim_end_matches('/').to_string(),
+            token,
         }
     }
 
@@ -202,7 +251,7 @@ impl RuntimeGrant {
         stream
             .set_write_timeout(Some(Duration::from_secs(3)))
             .map_err(|err| err.to_string())?;
-        let token = std::env::var("LUCKYAGENT_BEHAVIOR_TOKEN").unwrap_or_default();
+        let token = &self.token;
         let request = format!(
             "POST {route} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
@@ -259,14 +308,68 @@ impl lh_host::collector::GrantClient for RuntimeGrant {
             event.grant_generation
         );
         let payload = self.post_json("/behavior/events", &body)?;
-        if payload.contains("\"accepted\":true") || payload.contains("\"accepted\": true") {
+        // Inserted and a legitimate duplicate are the only acknowledgements.
+        // A filter drop and an authorization refusal both carry inserted:false
+        // and must stay queued.
+        if payload.contains("\"inserted\":true") || payload.contains("\"inserted\": true") {
             return Ok(());
         }
-        if payload.contains("\"inserted\":false") || payload.contains("\"inserted\": false") {
+        if payload.contains("\"duplicate\":true") || payload.contains("\"duplicate\": true") {
             return Ok(());
         }
         Err(payload)
     }
+}
+
+/// Explicit user action from the connection popover. Focus events only read
+/// the stored grant; this command is what creates it.
+#[tauri::command]
+fn authorize_own_window_focus(state: tauri::State<'_, HostState>) -> Result<u64, String> {
+    let client = session_grant(&state);
+    let generation = client.authorize_own_focus()?;
+    state.focus.apply_runtime_grant(
+        lh_host::collector::SourceKind::OwnFocus,
+        generation,
+        true,
+        false,
+    );
+    Ok(generation)
+}
+
+/// Explicit user revoke. A later focus reads the stored row and records nothing.
+#[tauri::command]
+fn revoke_own_window_focus(state: tauri::State<'_, HostState>) -> Result<u64, String> {
+    let client = session_grant(&state);
+    let payload = client.post_json(
+        "/behavior/grant",
+        r#"{"source":"own_focus","device_id":"desktop","confirm":true,"revoke":true}"#,
+    )?;
+    let generation = json_u64(&payload, "generation");
+    let revoked = payload.contains("\"revoked\":true") || payload.contains("\"revoked\": true");
+    if !revoked || generation == 0 {
+        return Err("runtime refused the revoke".to_string());
+    }
+    state.focus.apply_runtime_grant(
+        lh_host::collector::SourceKind::OwnFocus,
+        generation,
+        false,
+        true,
+    );
+    Ok(generation)
+}
+
+fn session_grant(state: &HostState) -> RuntimeGrant {
+    let base = state
+        .api_base
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone());
+    let token = state
+        .api_key
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone());
+    RuntimeGrant::from_session(base, token)
 }
 
 fn json_string(value: &str) -> String {
@@ -503,7 +606,7 @@ fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {
     // saveKey returns the read-back or null. The key is an argument, not a log line.
     // restartOwned is false when this window did not start lh.
     let script = format!(
-        "window.luckyDesktop = {{ platform: 'tauri', apiBase: {base_json}, apiKey: {key_json}, isElectron: false, restartRight: '{restart_right}', saveKey: function(secret) {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(null); return tauri.core.invoke('save_desktop_key', {{ secret: secret }}).then(function(value) {{ return value == null ? null : String(value); }}).catch(function() {{ return null; }}); }}, restartOwned: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(false); return tauri.core.invoke('restart_desktop_lh').then(function(value) {{ return value === true; }}).catch(function() {{ return false; }}); }} }};"
+        "window.luckyDesktop = {{ platform: 'tauri', apiBase: {base_json}, apiKey: {key_json}, isElectron: false, restartRight: '{restart_right}', saveKey: function(secret) {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(null); return tauri.core.invoke('save_desktop_key', {{ secret: secret }}).then(function(value) {{ return value == null ? null : String(value); }}).catch(function() {{ return null; }}); }}, restartOwned: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(false); return tauri.core.invoke('restart_desktop_lh').then(function(value) {{ return value === true; }}).catch(function() {{ return false; }}); }}, authorizeOwnFocus: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.reject(new Error('desktop shell missing')); return tauri.core.invoke('authorize_own_window_focus'); }}, revokeOwnFocus: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.reject(new Error('desktop shell missing')); return tauri.core.invoke('revoke_own_window_focus'); }} }};"
     );
     let _ = window.eval(script);
 }

@@ -102,11 +102,15 @@ jobs:
           LUCKYAGENT_BEHAVIOR_TOKEN: ci-behavior-token
           LUCKYAGENT_E2E_HOME: /tmp/behavior-e2e
           LUCKYAGENT_BEHAVIOR_E2E_PROVIDER: /tmp/behavior-e2e/calls.jsonl
-          LUCKYAGENT_BEHAVIOR_E2E_SCENARIOS: "1"
           LUCKYAGENT_BEHAVIOR_E2E_BATCH: "2"
+          # Pinned. A moving branch tip is not an acceptance input.
+          LUCKYAGENT_RUNTIME_SHA: 57cde0a34e1ef11f4d6c08cf02798e5029e22cee
         run: |
-          sudo apt-get install -y golang-go xdotool openbox xterm x11-utils
-          git clone --depth 1 --branch feat/issue-49-behavior-store https://github.com/yurika0211/luckyagent-runtime.git /tmp/luckyagent-runtime
+          sudo apt-get install -y golang-go xdotool openbox xterm x11-utils sqlite3
+          git clone --depth 1 https://github.com/yurika0211/luckyagent-runtime.git /tmp/luckyagent-runtime
+          git -C /tmp/luckyagent-runtime fetch --depth 1 origin "$LUCKYAGENT_RUNTIME_SHA"
+          git -C /tmp/luckyagent-runtime checkout --detach "$LUCKYAGENT_RUNTIME_SHA"
+          test "$(git -C /tmp/luckyagent-runtime rev-parse HEAD)" = "$LUCKYAGENT_RUNTIME_SHA"
           (cd /tmp/luckyagent-runtime && go build -o /tmp/behavior-e2e-bin ./cmd/behavior-e2e)
           /tmp/behavior-e2e-bin >/tmp/behavior-runtime.log 2>&1 &
           echo $! >/tmp/behavior-runtime.pid
@@ -125,11 +129,30 @@ jobs:
           test -n "$bin"
           chmod +x .github/behavior-window-chain.sh
           set +e
-          DESKTOP_BIN="$bin" .github/behavior-window-chain.sh
+          DESKTOP_BIN="$bin" BEHAVIOR_PID_FILE=/tmp/behavior-runtime.pid .github/behavior-window-chain.sh
           code=$?
           set -e
+          if [ "$code" != 0 ]; then
+            mkdir -p /tmp/behavior-failure
+            xwininfo -root -tree > /tmp/behavior-failure/window-tree.txt 2>&1 || true
+            xdotool search --class luckyagent-desktop getwindowpid %@ > /tmp/behavior-failure/window-pid.txt 2>&1 || true
+            cp /tmp/desktop.log /tmp/behavior-failure/desktop.log 2>/dev/null || true
+            cp /tmp/behavior-runtime.log /tmp/behavior-failure/behavior-runtime.log 2>/dev/null || true
+            cp /tmp/openbox.log /tmp/behavior-failure/openbox.log 2>/dev/null || true
+            cp /tmp/behavior-e2e/calls.jsonl /tmp/behavior-failure/calls.jsonl 2>/dev/null || true
+            if [ -f /tmp/behavior-e2e/runtime/behavior.db ]; then
+              sqlite3 /tmp/behavior-e2e/runtime/behavior.db '.dump' > /tmp/behavior-failure/behavior.sql 2>&1 || true
+            fi
+          fi
           echo "desktop log:"
-          tail -n 40 /tmp/desktop.log || true
+          tail -n 80 /tmp/desktop.log || true
           echo "runtime log:"
           tail -n 40 /tmp/behavior-runtime.log || true
           exit "$code"
+      - name: upload behavior failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: behavior-window-failure
+          path: /tmp/behavior-failure
+          if-no-files-found: ignore

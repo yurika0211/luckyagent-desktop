@@ -42,6 +42,8 @@ fn runtime_grant_is_the_generation_and_retry_keeps_the_event_id() {
     assert_eq!(retried.attempts, 1);
     assert!(collector.ack_own_focus(&id));
     assert!(collector.pending_own_focus().is_empty());
+    let remembered = collector.last_noted_focus().expect("last noted");
+    assert_eq!(remembered.event_id, id);
     collector.apply_runtime_grant(SourceKind::OwnFocus, 0, true, false);
     assert!(!collector.note_own_focus(true));
 }
