@@ -120,6 +120,18 @@ fn main() {
                     push_status(app, &err.message, &err.log_tail);
                 }
             }
+            if std::env::var("LUCKYAGENT_BEHAVIOR_E2E").ok().as_deref() == Some("1") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let window = window.clone();
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_secs(2));
+                        let _ = window.set_focus();
+                        thread::sleep(Duration::from_millis(400));
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                    });
+                }
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -129,13 +141,18 @@ fn main() {
                 if label == "main" {
                     if let tauri::WindowEvent::Focused(focused) = event {
                         if let Some(state) = app.try_state::<HostState>() {
-                            let client = RuntimeGrant::from_env();
-                            let _ = lh_host::collector::on_main_window_focus_with_client(
-                                &state.focus,
-                                &client,
-                                label,
-                                *focused,
-                            );
+                            let collector = state.focus.clone();
+                            let label = label.clone();
+                            let focused = *focused;
+                            thread::spawn(move || {
+                                let client = RuntimeGrant::from_env();
+                                let _ = lh_host::collector::on_main_window_focus_with_client(
+                                    &collector,
+                                    &client,
+                                    &label,
+                                    focused,
+                                );
+                            });
                         }
                     }
                 }
@@ -189,8 +206,9 @@ impl RuntimeGrant {
         stream
             .set_write_timeout(Some(Duration::from_secs(3)))
             .map_err(|err| err.to_string())?;
+        let token = std::env::var("LUCKYAGENT_BEHAVIOR_TOKEN").unwrap_or_default();
         let request = format!(
-            "POST {route} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST {route} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
         stream
@@ -212,7 +230,7 @@ impl lh_host::collector::GrantClient for RuntimeGrant {
     fn authorize_own_focus(&self) -> Result<u64, String> {
         let payload = self.post_json(
             "/behavior/grant",
-            r#"{"source":"own_focus","device_id":"desktop"}"#,
+            r#"{"source":"own_focus","device_id":"desktop","confirm":true}"#,
         )?;
         let generation = json_u64(&payload, "generation");
         let authorized = payload.contains("\"authorized\":true") || payload.contains("\"authorized\": true");
@@ -220,6 +238,17 @@ impl lh_host::collector::GrantClient for RuntimeGrant {
             return Err("runtime refused the focus grant".to_string());
         }
         Ok(generation)
+    }
+
+    fn current_own_focus(&self) -> Result<(u64, bool, bool), String> {
+        let payload = self.post_json(
+            "/behavior/grant/status",
+            r#"{"source":"own_focus","device_id":"desktop"}"#,
+        )?;
+        let generation = json_u64(&payload, "generation");
+        let authorized = payload.contains("\"authorized\":true") || payload.contains("\"authorized\": true");
+        let paused = payload.contains("\"paused\":true") || payload.contains("\"paused\": true");
+        Ok((generation, authorized && generation > 0, paused))
     }
 
     fn submit_focus(&self, event: &lh_host::collector::FocusEvent) -> Result<(), String> {
@@ -235,6 +264,9 @@ impl lh_host::collector::GrantClient for RuntimeGrant {
         );
         let payload = self.post_json("/behavior/events", &body)?;
         if payload.contains("\"accepted\":true") || payload.contains("\"accepted\": true") {
+            return Ok(());
+        }
+        if payload.contains("\"inserted\":false") || payload.contains("\"inserted\": false") {
             return Ok(());
         }
         Err(payload)

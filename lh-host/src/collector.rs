@@ -126,7 +126,11 @@ impl Collector {
             "LuckyAgent window blurred".to_string()
         };
         let generation = inner.own_focus.generation;
-        let event_id = format!("own-focus-{}", inner.next_event);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let event_id = format!("own-focus-{}-{}", stamp, inner.next_event);
         inner.next_event = inner.next_event.saturating_add(1);
         inner.focus.push(FocusEvent {
             event_id,
@@ -290,18 +294,20 @@ fn detect_session() -> String {
     }
 }
 
-/// GrantClient asks the runtime for the authoritative generation. The desktop
-/// does not decide the generation itself.
+/// GrantClient reads the runtime grant and submits events. authorize_own_focus
+/// is the explicit user action that creates a grant. current_own_focus only
+/// reads the stored row and must not create one.
 pub trait GrantClient {
     fn authorize_own_focus(&self) -> Result<u64, String>;
+    fn current_own_focus(&self) -> Result<(u64, bool, bool), String>;
     fn submit_focus(&self, event: &FocusEvent) -> Result<(), String>;
 }
 
 /// Applies one desktop window focus event for the main window. Other window
-/// labels are ignored. When no runtime grant is cached, client is asked once.
-/// A client error does not authorize the source. A noted event is submitted
-/// with the generation the runtime returned. A failed submit stays queued
-/// under the same event_id and is retried on the next focus.
+/// labels are ignored. The callback reads the stored grant. It does not
+/// create one. A paused, revoked, or missing grant records nothing. A noted
+/// event is submitted with the generation the runtime returned. A failed
+/// submit stays queued under the same event_id and is retried on the next focus.
 pub fn on_main_window_focus_with_client(
     collector: &Collector,
     client: &dyn GrantClient,
@@ -311,13 +317,13 @@ pub fn on_main_window_focus_with_client(
     if label != "main" {
         return false;
     }
-    let report = collector.report();
-    if !report.own_focus.authorized {
-        match client.authorize_own_focus() {
-            Ok(generation) if generation > 0 => {
-                collector.apply_runtime_grant(SourceKind::OwnFocus, generation, true, false);
-            }
-            _ => return false,
+    match client.current_own_focus() {
+        Ok((generation, true, false)) if generation > 0 => {
+            collector.apply_runtime_grant(SourceKind::OwnFocus, generation, true, false);
+        }
+        _ => {
+            collector.apply_runtime_grant(SourceKind::OwnFocus, 0, false, true);
+            return false;
         }
     }
     let noted = collector.note_own_focus(focused);

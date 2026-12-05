@@ -69,6 +69,12 @@ impl GrantClient for fixedGrant {
         }
         Ok(self.generation)
     }
+    fn current_own_focus(&self) -> Result<(u64, bool, bool), String> {
+        if self.generation == 0 {
+            return Ok((0, false, false));
+        }
+        Ok((self.generation, true, false))
+    }
     fn submit_focus(&self, event: &FocusEvent) -> Result<(), String> {
         if event.grant_generation == 0 || event.event_id.is_empty() {
             return Err("missing grant".to_string());
@@ -114,6 +120,15 @@ fn failed_submit_keeps_the_event_id_for_retry() {
     let seen = client.seen.lock().expect("seen");
     assert!(seen.iter().any(|event_id| event_id == &id));
     assert!(collector.pending_own_focus().is_empty());
+}
+
+#[test]
+fn focus_does_not_create_a_grant_when_the_runtime_has_none() {
+    let collector = wayland();
+    let client = fixedGrant::ok(0);
+    assert!(!on_main_window_focus_with_client(&collector, &client, "main", true));
+    assert!(collector.pending_own_focus().is_empty());
+    assert!(!collector.report().own_focus.authorized);
 }
 
 #[test]

@@ -95,3 +95,50 @@ jobs:
           fi
           echo "window exited early with $code"
           exit 1
+      - name: window focus behavior chain
+        env:
+          LUCKYAGENT_BEHAVIOR_E2E: "1"
+          LUCKYAGENT_BEHAVIOR_URL: http://127.0.0.1:8766
+          LUCKYAGENT_BEHAVIOR_TOKEN: ci-behavior-token
+          LUCKYAGENT_E2E_HOME: /tmp/behavior-e2e
+          LUCKYAGENT_BEHAVIOR_E2E_PROVIDER: /tmp/behavior-e2e/calls.jsonl
+        run: |
+          sudo apt-get install -y golang-go
+          git clone --depth 1 --branch feat/issue-49-behavior-store https://github.com/yurika0211/luckyagent-runtime.git /tmp/luckyagent-runtime
+          (cd /tmp/luckyagent-runtime && go run ./cmd/behavior-e2e >/tmp/behavior-runtime.log 2>&1 &)
+          ready=0
+          for i in $(seq 1 40); do
+            if curl -sf -H "Authorization: Bearer ci-behavior-token" -H 'Content-Type: application/json' \
+              -d '{"source":"own_focus","device_id":"desktop","confirm":true}' \
+              http://127.0.0.1:8766/behavior/grant; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = 1
+          bin=$(find src-tauri/target/release -maxdepth 1 -type f -executable ! -name '*.d' | head -n 1)
+          set +e
+          xvfb-run -a timeout 25 env \
+            LUCKYAGENT_BEHAVIOR_E2E=1 \
+            LUCKYAGENT_BEHAVIOR_URL=http://127.0.0.1:8766 \
+            LUCKYAGENT_BEHAVIOR_TOKEN=ci-behavior-token \
+            "$bin"
+          code=$?
+          set -e
+          if [ "$code" -ne 124 ]; then
+            echo "desktop exited early with $code"
+            cat /tmp/behavior-runtime.log || true
+            exit 1
+          fi
+          python3 - << 'PY'
+          import json, sqlite3, pathlib
+          db = sqlite3.connect("/tmp/behavior-e2e/runtime/behavior.db")
+          events = list(db.execute("select event_id, summary, grant_generation from behavior_events"))
+          proposals = db.execute("select count(*) from behavior_proposals").fetchone()[0]
+          calls = pathlib.Path("/tmp/behavior-e2e/calls.jsonl")
+          lines = calls.read_text().splitlines() if calls.exists() else []
+          print(json.dumps({"events": events, "proposals": proposals, "model_calls": len(lines)}, ensure_ascii=False))
+          if len(events) < 1 or proposals < 1 or len(lines) < 1:
+              raise SystemExit("window focus did not complete the chain")
+          PY
