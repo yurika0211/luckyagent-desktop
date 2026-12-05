@@ -17,6 +17,7 @@ xterm -geometry 40x10+0+0 -e "sleep 180" >/tmp/xterm.log 2>&1 &
 sleep 1
 launch() {
   env \
+    GDK_CORE_DEVICE_EVENTS=1 \
     LUCKYAGENT_BEHAVIOR_E2E=1 \
     LUCKYAGENT_BEHAVIOR_URL=http://127.0.0.1:8766 \
     LUCKYAGENT_BEHAVIOR_TOKEN=ci-behavior-token \
@@ -70,7 +71,11 @@ curl -sf -H "Authorization: Bearer ci-behavior-token" -H "Content-Type: applicat
 echo
 show_main
 focus_main
-sleep 5
+sleep 3
+echo "under-n ready"
+show_main
+focus_main
+sleep 6
 SESSION
 
 chmod +x /tmp/window-session.sh
@@ -90,8 +95,8 @@ print(json.dumps({
     "snapshots": snaps,
     "model_calls": lines,
 }, ensure_ascii=False))
-if len(events) < 1 or len(proposals) < 1 or len(lines) < 1:
-    raise SystemExit("window focus did not complete the chain")
+if len(events) < 2 or len(proposals) < 1 or len(lines) != 1:
+    raise SystemExit("window focus did not complete one batch")
 if any(row[2] == 0 for row in events):
     raise SystemExit("an event was stored with generation 0")
 PY
