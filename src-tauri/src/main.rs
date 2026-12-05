@@ -325,6 +325,9 @@ impl lh_host::collector::GrantClient for RuntimeGrant {
 /// the stored grant; this command is what creates it.
 #[tauri::command]
 fn authorize_own_window_focus(state: tauri::State<'_, HostState>) -> Result<u64, String> {
+    if std::env::var("LUCKYAGENT_BEHAVIOR_E2E").ok().as_deref() == Some("1") {
+        eprintln!("behavior-e2e authorize=clicked");
+    }
     let client = session_grant(&state);
     let generation = client.authorize_own_focus()?;
     state.focus.apply_runtime_grant(
@@ -339,6 +342,9 @@ fn authorize_own_window_focus(state: tauri::State<'_, HostState>) -> Result<u64,
 /// Explicit user revoke. A later focus reads the stored row and records nothing.
 #[tauri::command]
 fn revoke_own_window_focus(state: tauri::State<'_, HostState>) -> Result<u64, String> {
+    if std::env::var("LUCKYAGENT_BEHAVIOR_E2E").ok().as_deref() == Some("1") {
+        eprintln!("behavior-e2e revoke=clicked");
+    }
     let client = session_grant(&state);
     let payload = client.post_json(
         "/behavior/grant",

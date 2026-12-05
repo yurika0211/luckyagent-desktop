@@ -73,10 +73,9 @@ impl SecretStore for SessionSecret {
         let Some(path) = path else {
             return Ok(None);
         };
-        let output = busctl(&[
-            "call", BUS, &path, ITEM_IFACE, "GetSecret", "o",
-            "/org/freedesktop/secrets/session/default",
-        ])?;
+        let session = open_session()?;
+        let output = busctl(&["call", BUS, &path, ITEM_IFACE, "GetSecret", "o", &session])?;
+        let _ = busctl(&["call", BUS, &session, "org.freedesktop.Secret.Session", "Close"]);
         Ok(Some(parse_secret_bytes(&output)?))
     }
 
@@ -87,6 +86,7 @@ impl SecretStore for SessionSecret {
         if let Some(path) = find_item()? {
             let _ = busctl(&["call", BUS, &path, ITEM_IFACE, "Delete"]);
         }
+        let session = open_session()?;
         // CreateItem(properties, secret, replace). A locked collection returns a
         // prompt path; we do not type a password into it.
         let bytes: Vec<String> = secret.bytes().map(|byte| byte.to_string()).collect();
@@ -98,7 +98,7 @@ impl SecretStore for SessionSecret {
             "org.freedesktop.Secret.Item.Label".into(), "s".into(), LABEL.into(),
             "org.freedesktop.Secret.Item.Attributes".into(), "a{ss}".into(),
             "1".into(), ATTR.into(), "api-key".into(),
-            "/org/freedesktop/secrets/session/default".into(),
+            session.clone(),
             "0".into(),
             bytes.len().to_string(),
         ];
@@ -109,6 +109,7 @@ impl SecretStore for SessionSecret {
             .args(args)
             .output()
             .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        let _ = busctl(&["call", BUS, &session, "org.freedesktop.Secret.Session", "Close"]);
         if !output.status.success() {
             return Err(SecretError::Unavailable(String::from_utf8_lossy(&output.stderr).trim().to_string()));
         }
@@ -128,6 +129,21 @@ impl SecretStore for SessionSecret {
         }
         Ok(())
     }
+}
+
+/// OpenSession returns a session object. `/session/default` is not that object
+/// on gnome-keyring, so a later CreateItem or GetSecret fails closed.
+fn open_session() -> Result<String, SecretError> {
+    let output = busctl(&[
+        "call", BUS, "/org/freedesktop/secrets", "org.freedesktop.Secret.Service",
+        "OpenSession", "sv", "plain", "s", "",
+    ])?;
+    let path = output
+        .split_whitespace()
+        .find(|part| part.trim_matches('"').starts_with("/org/freedesktop/secrets/session/"))
+        .map(|part| part.trim_matches('"').to_string())
+        .filter(|part| part != "/org/freedesktop/secrets/session/default");
+    path.ok_or_else(|| SecretError::Unavailable("secret session was not opened".into()))
 }
 
 fn busctl(args: &[&str]) -> Result<String, SecretError> {
@@ -203,6 +219,17 @@ mod tests {
             }
         }
         assert_eq!(write_and_read_back(&Lie, "desk-key"), Err(SecretError::Mismatch));
+    }
+
+    #[test]
+    fn open_session_output_names_a_real_session_path() {
+        let text = r#"vo s "" "/org/freedesktop/secrets/session/s4427""#;
+        let path = text
+            .split_whitespace()
+            .find(|part| part.trim_matches('"').starts_with("/org/freedesktop/secrets/session/"))
+            .map(|part| part.trim_matches('"').to_string());
+        assert_eq!(path.as_deref(), Some("/org/freedesktop/secrets/session/s4427"));
+        assert_ne!(path.as_deref(), Some("/org/freedesktop/secrets/session/default"));
     }
 
     #[test]
