@@ -5,6 +5,7 @@
 
 use std::env;
 use std::fmt;
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 #[path = "collector_test.rs"]
@@ -51,13 +52,28 @@ struct SourceGrant {
     generation: u64,
 }
 
+/// One LuckyAgent window focus change. This is the desktop's own window, not
+/// another application's title or pixels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FocusEvent {
+    pub app_id: String,
+    pub focused: bool,
+    pub summary: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Collector {
+    inner: Arc<Mutex<CollectorInner>>,
+}
+
+#[derive(Clone, Debug)]
+struct CollectorInner {
     foreground: SourceGrant,
     window_title: SourceGrant,
     own_focus: SourceGrant,
     session: String,
     wayland_title_available: bool,
+    focus: Vec<FocusEvent>,
 }
 
 impl Collector {
@@ -70,28 +86,66 @@ impl Collector {
 
     pub fn new(session: impl Into<String>, wayland_title_available: bool) -> Self {
         Self {
-            foreground: SourceGrant::default(),
-            window_title: SourceGrant::default(),
-            own_focus: SourceGrant::default(),
-            session: session.into(),
-            wayland_title_available,
+            inner: Arc::new(Mutex::new(CollectorInner {
+                foreground: SourceGrant::default(),
+                window_title: SourceGrant::default(),
+                own_focus: SourceGrant::default(),
+                session: session.into(),
+                wayland_title_available,
+                focus: Vec::new(),
+            })),
         }
     }
 
-    pub fn authorize(&mut self, kind: SourceKind) -> u64 {
-        let grant = self.grant_mut(kind);
+    /// Records one focus change of this LuckyAgent window when own_focus is
+    /// authorized. A focused event names this app. Other apps are not read.
+    /// Returns false when the grant is off, so the caller writes nothing.
+    pub fn note_own_focus(&self, focused: bool) -> bool {
+        let mut inner = self.inner.lock().expect("collector lock");
+        if !inner.own_focus.authorized || inner.own_focus.paused {
+            return false;
+        }
+        let summary = if focused {
+            "LuckyAgent window focused".to_string()
+        } else {
+            "LuckyAgent window blurred".to_string()
+        };
+        inner.focus.push(FocusEvent {
+            app_id: "lucky-agent".to_string(),
+            focused,
+            summary,
+        });
+        true
+    }
+
+    pub fn own_focus_events(&self) -> Vec<FocusEvent> {
+        self.inner.lock().expect("collector lock").focus.clone()
+    }
+
+    /// Copies the authorized focus events and clears the buffer. The caller
+    /// sends each event to the runtime collector. Unauthorized events are
+    /// never in the buffer.
+    pub fn drain_own_focus(&self) -> Vec<FocusEvent> {
+        let mut inner = self.inner.lock().expect("collector lock");
+        std::mem::take(&mut inner.focus)
+    }
+
+    pub fn authorize(&self, kind: SourceKind) -> u64 {
+        let mut inner = self.inner.lock().expect("collector lock");
+        let grant = inner.grant_mut(kind);
         grant.generation = grant.generation.saturating_add(1);
         grant.authorized = true;
         grant.paused = false;
         grant.generation
     }
 
-    pub fn pause(&mut self, kind: SourceKind) {
-        self.grant_mut(kind).paused = true;
+    pub fn pause(&self, kind: SourceKind) {
+        self.inner.lock().expect("collector lock").grant_mut(kind).paused = true;
     }
 
-    pub fn revoke(&mut self, kind: SourceKind) -> u64 {
-        let grant = self.grant_mut(kind);
+    pub fn revoke(&self, kind: SourceKind) -> u64 {
+        let mut inner = self.inner.lock().expect("collector lock");
+        let grant = inner.grant_mut(kind);
         grant.authorized = false;
         grant.paused = true;
         grant.generation = grant.generation.saturating_add(1);
@@ -104,60 +158,57 @@ impl Collector {
         if !self.source_available(kind) {
             return false;
         }
-        let grant = self.grant(kind);
+        let inner = self.inner.lock().expect("collector lock");
+        let grant = inner.grant(kind);
         grant.authorized && !grant.paused && grant.generation == generation
     }
 
     pub fn report(&self) -> PlatformReport {
-        let x11_available = self.session == "x11";
-        let wayland_available = self.session == "wayland" && self.wayland_title_available;
+        let inner = self.inner.lock().expect("collector lock");
+        let wayland_available = inner.session == "wayland" && inner.wayland_title_available;
         PlatformReport {
-            session: self.session.clone(),
+            session: inner.session.clone(),
             x11: SourceStatus {
                 kind: SourceKind::WindowTitle,
-                available: x11_available,
-                reason: if x11_available {
-                    String::new()
-                } else {
-                    format!("session is {}", self.session)
-                },
-                authorized: self.window_title.authorized && x11_available,
-                paused: self.window_title.paused,
+                available: false,
+                reason: format!("window title collection is unavailable on {}", inner.session),
+                authorized: false,
+                paused: inner.window_title.paused,
             },
             wayland: SourceStatus {
                 kind: SourceKind::WindowTitle,
-                available: wayland_available,
-                reason: if self.session != "wayland" {
-                    format!("session is {}", self.session)
-                } else if !self.wayland_title_available {
-                    "compositor does not expose window titles".to_string()
+                available: false,
+                reason: if wayland_available {
+                    "window title collection is not implemented".to_string()
+                } else if inner.session != "wayland" {
+                    format!("session is {}", inner.session)
                 } else {
-                    String::new()
+                    "compositor does not expose window titles".to_string()
                 },
-                authorized: self.window_title.authorized && wayland_available,
-                paused: self.window_title.paused,
+                authorized: false,
+                paused: inner.window_title.paused,
             },
             own_focus: SourceStatus {
                 kind: SourceKind::OwnFocus,
                 available: true,
                 reason: String::new(),
-                authorized: self.own_focus.authorized,
-                paused: self.own_focus.paused,
+                authorized: inner.own_focus.authorized,
+                paused: inner.own_focus.paused,
             },
         }
     }
 
     fn source_available(&self, kind: SourceKind) -> bool {
         match kind {
-            SourceKind::OwnFocus | SourceKind::ForegroundApp => true,
-            SourceKind::WindowTitle => match self.session.as_str() {
-                "x11" => true,
-                "wayland" => self.wayland_title_available,
-                _ => false,
-            },
+            // Reading whichever app is in front, or its title, is not
+            // implemented. Own focus is this process's window only.
+            SourceKind::ForegroundApp | SourceKind::WindowTitle => false,
+            SourceKind::OwnFocus => true,
         }
     }
+}
 
+impl CollectorInner {
     fn grant(&self, kind: SourceKind) -> &SourceGrant {
         match kind {
             SourceKind::ForegroundApp => &self.foreground,
@@ -190,6 +241,16 @@ fn detect_session() -> String {
             }
         }
     }
+}
+
+/// Applies one desktop window focus event for the main window. Other window
+/// labels are ignored. The collector writes a record only when own_focus is
+/// authorized. The desktop shell calls this from its window focus callback.
+pub fn on_main_window_focus(collector: &Collector, label: &str, focused: bool) -> bool {
+    if label != "main" {
+        return false;
+    }
+    collector.note_own_focus(focused)
 }
 
 impl fmt::Display for SourceStatus {

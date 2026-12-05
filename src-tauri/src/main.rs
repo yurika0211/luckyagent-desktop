@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use lh_host::collector::Collector;
 use lh_host::secret_store::{write_and_read_back, SecretStore, SessionSecret};
 use lh_host::{try_lock_instance, InstanceLock, LaunchClaim, ProcessEnv, Session, SessionKind};
 use luckyagent_desktop::remote_bridge;
@@ -32,6 +33,8 @@ struct HostState {
     bridge_snapshot: Mutex<Option<remote_bridge::ClientSnapshot>>,
     /// Stops the localStorage poll when the window closes.
     bridge_watch: Mutex<Option<Arc<AtomicBool>>>,
+    /// Own-window focus. Other apps and their titles stay unavailable.
+    focus: Collector,
 }
 
 fn main() {
@@ -44,6 +47,7 @@ fn main() {
         bridge: Mutex::new(None),
         bridge_snapshot: Mutex::new(None),
         bridge_watch: Mutex::new(None),
+        focus: Collector::from_env(),
     };
     tauri::Builder::default()
         .manage(host)
@@ -119,6 +123,15 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
+            if let RunEvent::WindowEvent { label, event, .. } = &event {
+                if label == "main" {
+                    if let tauri::WindowEvent::Focused(focused) = event {
+                        if let Some(state) = app.try_state::<HostState>() {
+                            let _ = lh_host::collector::on_main_window_focus(&state.focus, label, *focused);
+                        }
+                    }
+                }
+            }
             if matches!(event, RunEvent::Exit) {
                 if let Some(state) = app.try_state::<HostState>() {
                     if let Ok(slot) = state.bridge_watch.lock() {
