@@ -29,6 +29,46 @@ fn own_window_focus_is_recorded_only_after_authorization() {
 }
 
 #[test]
+fn runtime_grant_is_the_generation_and_retry_keeps_the_event_id() {
+    let collector = wayland();
+    collector.apply_runtime_grant(SourceKind::OwnFocus, 7, true, false);
+    assert!(collector.note_own_focus(true));
+    let pending = collector.pending_own_focus();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].grant_generation, 7);
+    let id = pending[0].event_id.clone();
+    let retried = collector.retry_own_focus(&id).expect("queued");
+    assert_eq!(retried.event_id, id);
+    assert_eq!(retried.attempts, 1);
+    assert!(collector.ack_own_focus(&id));
+    assert!(collector.pending_own_focus().is_empty());
+    collector.apply_runtime_grant(SourceKind::OwnFocus, 0, true, false);
+    assert!(!collector.note_own_focus(true));
+}
+
+struct fixedGrant(u64);
+
+impl GrantClient for fixedGrant {
+    fn authorize_own_focus(&self) -> Result<u64, String> {
+        if self.0 == 0 {
+            return Err("runtime refused".to_string());
+        }
+        Ok(self.0)
+    }
+}
+
+#[test]
+fn focus_uses_the_runtime_grant_and_does_not_invent_one() {
+    let collector = wayland();
+    assert!(!on_main_window_focus_with_client(&collector, &fixedGrant(0), "main", true));
+    assert!(collector.pending_own_focus().is_empty());
+    assert!(on_main_window_focus_with_client(&collector, &fixedGrant(3), "main", true));
+    let pending = collector.pending_own_focus();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].grant_generation, 3);
+}
+
+#[test]
 fn main_window_focus_callback_requires_authorization() {
     let collector = wayland();
     assert!(!on_main_window_focus(&collector, "main", true));

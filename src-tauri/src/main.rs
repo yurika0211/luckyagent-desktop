@@ -127,6 +127,9 @@ fn main() {
                 if label == "main" {
                     if let tauri::WindowEvent::Focused(focused) = event {
                         if let Some(state) = app.try_state::<HostState>() {
+                            // No runtime grant client is connected in this shell yet.
+                            // A local generation is not substituted. Events stay empty
+                            // until apply_runtime_grant receives the stored generation.
                             let _ = lh_host::collector::on_main_window_focus(&state.focus, label, *focused);
                         }
                     }

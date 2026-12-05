@@ -53,12 +53,15 @@ struct SourceGrant {
 }
 
 /// One LuckyAgent window focus change. This is the desktop's own window, not
-/// another application's title or pixels.
+/// another application's title or pixels. event_id stays the same across retries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FocusEvent {
+    pub event_id: String,
     pub app_id: String,
     pub focused: bool,
     pub summary: String,
+    pub grant_generation: u64,
+    pub attempts: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -74,6 +77,7 @@ struct CollectorInner {
     session: String,
     wayland_title_available: bool,
     focus: Vec<FocusEvent>,
+    next_event: u64,
 }
 
 impl Collector {
@@ -93,8 +97,19 @@ impl Collector {
                 session: session.into(),
                 wayland_title_available,
                 focus: Vec::new(),
+                next_event: 1,
             })),
         }
+    }
+
+    /// Copies the generation the runtime just stored. The desktop does not
+    /// invent the next generation. A zero generation is not a grant.
+    pub fn apply_runtime_grant(&self, kind: SourceKind, generation: u64, authorized: bool, paused: bool) {
+        let mut inner = self.inner.lock().expect("collector lock");
+        let grant = inner.grant_mut(kind);
+        grant.generation = generation;
+        grant.authorized = authorized && generation > 0;
+        grant.paused = paused;
     }
 
     /// Records one focus change of this LuckyAgent window when own_focus is
@@ -110,10 +125,16 @@ impl Collector {
         } else {
             "LuckyAgent window blurred".to_string()
         };
+        let generation = inner.own_focus.generation;
+        let event_id = format!("own-focus-{}", inner.next_event);
+        inner.next_event = inner.next_event.saturating_add(1);
         inner.focus.push(FocusEvent {
+            event_id,
             app_id: "lucky-agent".to_string(),
             focused,
             summary,
+            grant_generation: generation,
+            attempts: 0,
         });
         true
     }
@@ -122,21 +143,46 @@ impl Collector {
         self.inner.lock().expect("collector lock").focus.clone()
     }
 
-    /// Copies the authorized focus events and clears the buffer. The caller
-    /// sends each event to the runtime collector. Unauthorized events are
-    /// never in the buffer.
+    /// Copies the authorized focus events and clears the buffer. Prefer
+    /// ack_own_focus so a failed send keeps the same event_id.
     pub fn drain_own_focus(&self) -> Vec<FocusEvent> {
         let mut inner = self.inner.lock().expect("collector lock");
         std::mem::take(&mut inner.focus)
     }
 
+    /// Returns events waiting to be sent. A failed send stays queued.
+    pub fn pending_own_focus(&self) -> Vec<FocusEvent> {
+        self.inner.lock().expect("collector lock").focus.clone()
+    }
+
+    /// Removes one event after the runtime accepted it. The event_id is the
+    /// idempotency key, so a retry of the same id does not create a new event.
+    pub fn ack_own_focus(&self, event_id: &str) -> bool {
+        let mut inner = self.inner.lock().expect("collector lock");
+        let before = inner.focus.len();
+        inner.focus.retain(|event| event.event_id != event_id);
+        inner.focus.len() != before
+    }
+
+    /// Records one failed send and leaves the event queued with the same id.
+    pub fn retry_own_focus(&self, event_id: &str) -> Option<FocusEvent> {
+        let mut inner = self.inner.lock().expect("collector lock");
+        inner.focus.iter_mut().find(|event| event.event_id == event_id).map(|event| {
+            event.attempts = event.attempts.saturating_add(1);
+            event.clone()
+        })
+    }
+
+    /// Local authorize is a test stand-in for a runtime response of generation+1.
+    /// Production code uses apply_runtime_grant with the stored generation.
     pub fn authorize(&self, kind: SourceKind) -> u64 {
         let mut inner = self.inner.lock().expect("collector lock");
         let grant = inner.grant_mut(kind);
-        grant.generation = grant.generation.saturating_add(1);
+        let next = grant.generation.saturating_add(1);
+        grant.generation = next;
         grant.authorized = true;
         grant.paused = false;
-        grant.generation
+        next
     }
 
     pub fn pause(&self, kind: SourceKind) {
@@ -148,8 +194,9 @@ impl Collector {
         let grant = inner.grant_mut(kind);
         grant.authorized = false;
         grant.paused = true;
-        grant.generation = grant.generation.saturating_add(1);
-        grant.generation
+        let next = grant.generation.saturating_add(1);
+        grant.generation = next;
+        next
     }
 
     /// A write is allowed only for an authorized, unpaused source at the
@@ -243,9 +290,39 @@ fn detect_session() -> String {
     }
 }
 
+/// GrantClient asks the runtime for the authoritative generation. The desktop
+/// does not decide the generation itself.
+pub trait GrantClient {
+    fn authorize_own_focus(&self) -> Result<u64, String>;
+}
+
+/// Applies one desktop window focus event for the main window. Other window
+/// labels are ignored. When no runtime grant is cached, client is asked once.
+/// A client error does not authorize the source.
+pub fn on_main_window_focus_with_client(
+    collector: &Collector,
+    client: &dyn GrantClient,
+    label: &str,
+    focused: bool,
+) -> bool {
+    if label != "main" {
+        return false;
+    }
+    let report = collector.report();
+    if !report.own_focus.authorized {
+        match client.authorize_own_focus() {
+            Ok(generation) if generation > 0 => {
+                collector.apply_runtime_grant(SourceKind::OwnFocus, generation, true, false);
+            }
+            _ => return false,
+        }
+    }
+    collector.note_own_focus(focused)
+}
+
 /// Applies one desktop window focus event for the main window. Other window
 /// labels are ignored. The collector writes a record only when own_focus is
-/// authorized. The desktop shell calls this from its window focus callback.
+/// already authorized by a runtime grant.
 pub fn on_main_window_focus(collector: &Collector, label: &str, focused: bool) -> bool {
     if label != "main" {
         return false;
