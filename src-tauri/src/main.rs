@@ -122,12 +122,9 @@ fn main() {
             }
             if std::env::var("LUCKYAGENT_BEHAVIOR_E2E").ok().as_deref() == Some("1") {
                 if let Some(window) = app.get_webview_window("main") {
-                    let window = window.clone();
                     thread::spawn(move || {
-                        thread::sleep(Duration::from_secs(2));
-                        let _ = window.set_focus();
-                        thread::sleep(Duration::from_millis(400));
-                        let _ = window.unminimize();
+                        thread::sleep(Duration::from_secs(1));
+                        let _ = window.show();
                         let _ = window.set_focus();
                     });
                 }
