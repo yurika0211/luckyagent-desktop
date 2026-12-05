@@ -1,6 +1,8 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -127,10 +129,13 @@ fn main() {
                 if label == "main" {
                     if let tauri::WindowEvent::Focused(focused) = event {
                         if let Some(state) = app.try_state::<HostState>() {
-                            // No runtime grant client is connected in this shell yet.
-                            // A local generation is not substituted. Events stay empty
-                            // until apply_runtime_grant receives the stored generation.
-                            let _ = lh_host::collector::on_main_window_focus(&state.focus, label, *focused);
+                            let client = RuntimeGrant::from_env();
+                            let _ = lh_host::collector::on_main_window_focus_with_client(
+                                &state.focus,
+                                &client,
+                                label,
+                                *focused,
+                            );
                         }
                     }
                 }
@@ -150,6 +155,111 @@ fn main() {
                 }
             }
         });
+}
+
+/// RuntimeGrant posts to the behavior ingress. The generation in each
+/// response is the only grant the desktop may cache. A body without a
+/// positive generation is a refusal.
+struct RuntimeGrant {
+    base: String,
+}
+
+impl RuntimeGrant {
+    fn from_env() -> Self {
+        let base = std::env::var("LUCKYAGENT_BEHAVIOR_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:8766".to_string());
+        Self {
+            base: base.trim_end_matches('/').to_string(),
+        }
+    }
+
+    fn post_json(&self, path: &str, body: &str) -> Result<String, String> {
+        let url = format!("{}{}", self.base, path);
+        let rest = url
+            .strip_prefix("http://")
+            .ok_or_else(|| "behavior url must be http".to_string())?;
+        let (host, route) = rest
+            .split_once('/')
+            .map(|(host, route)| (host, format!("/{route}")))
+            .unwrap_or((rest, "/".to_string()));
+        let mut stream = TcpStream::connect(host).map_err(|err| err.to_string())?;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .map_err(|err| err.to_string())?;
+        stream
+            .set_write_timeout(Some(Duration::from_secs(3)))
+            .map_err(|err| err.to_string())?;
+        let request = format!(
+            "POST {route} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream
+            .write_all(request.as_bytes())
+            .map_err(|err| err.to_string())?;
+        let mut response = String::new();
+        stream
+            .read_to_string(&mut response)
+            .map_err(|err| err.to_string())?;
+        let payload = response
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body.to_string())
+            .unwrap_or(response);
+        Ok(payload)
+    }
+}
+
+impl lh_host::collector::GrantClient for RuntimeGrant {
+    fn authorize_own_focus(&self) -> Result<u64, String> {
+        let payload = self.post_json(
+            "/behavior/grant",
+            r#"{"source":"own_focus","device_id":"desktop"}"#,
+        )?;
+        let generation = json_u64(&payload, "generation");
+        let authorized = payload.contains("\"authorized\":true") || payload.contains("\"authorized\": true");
+        if !authorized || generation == 0 {
+            return Err("runtime refused the focus grant".to_string());
+        }
+        Ok(generation)
+    }
+
+    fn submit_focus(&self, event: &lh_host::collector::FocusEvent) -> Result<(), String> {
+        if event.grant_generation == 0 || event.event_id.is_empty() {
+            return Err("grant_generation is required".to_string());
+        }
+        let body = format!(
+            "{{\"event_id\":{},\"device_id\":\"desktop\",\"source\":\"own_focus\",\"app_id\":{},\"summary\":{},\"grant_generation\":{}}}",
+            json_string(&event.event_id),
+            json_string(&event.app_id),
+            json_string(&event.summary),
+            event.grant_generation
+        );
+        let payload = self.post_json("/behavior/events", &body)?;
+        if payload.contains("\"accepted\":true") || payload.contains("\"accepted\": true") {
+            return Ok(());
+        }
+        Err(payload)
+    }
+}
+
+fn json_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+fn json_u64(payload: &str, key: &str) -> u64 {
+    let needle = format!("\"{key}\"");
+    let Some(start) = payload.find(&needle) else {
+        return 0;
+    };
+    let tail = &payload[start + needle.len()..];
+    let Some(colon) = tail.find(':') else {
+        return 0;
+    };
+    let digits: String = tail[colon + 1..]
+        .trim_start()
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .collect();
+    digits.parse().unwrap_or(0)
 }
 
 fn status_line(session: &Session) -> String {

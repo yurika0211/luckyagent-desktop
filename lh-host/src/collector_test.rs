@@ -46,26 +46,74 @@ fn runtime_grant_is_the_generation_and_retry_keeps_the_event_id() {
     assert!(!collector.note_own_focus(true));
 }
 
-struct fixedGrant(u64);
+struct fixedGrant {
+    generation: u64,
+    fail_submit: bool,
+    seen: std::sync::Mutex<Vec<String>>,
+}
+
+impl fixedGrant {
+    fn ok(generation: u64) -> Self {
+        Self {
+            generation,
+            fail_submit: false,
+            seen: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
 
 impl GrantClient for fixedGrant {
     fn authorize_own_focus(&self) -> Result<u64, String> {
-        if self.0 == 0 {
+        if self.generation == 0 {
             return Err("runtime refused".to_string());
         }
-        Ok(self.0)
+        Ok(self.generation)
+    }
+    fn submit_focus(&self, event: &FocusEvent) -> Result<(), String> {
+        if event.grant_generation == 0 || event.event_id.is_empty() {
+            return Err("missing grant".to_string());
+        }
+        if self.fail_submit {
+            return Err("runtime unavailable".to_string());
+        }
+        self.seen.lock().expect("seen").push(event.event_id.clone());
+        Ok(())
     }
 }
 
 #[test]
 fn focus_uses_the_runtime_grant_and_does_not_invent_one() {
     let collector = wayland();
-    assert!(!on_main_window_focus_with_client(&collector, &fixedGrant(0), "main", true));
+    let refused = fixedGrant::ok(0);
+    assert!(!on_main_window_focus_with_client(&collector, &refused, "main", true));
     assert!(collector.pending_own_focus().is_empty());
-    assert!(on_main_window_focus_with_client(&collector, &fixedGrant(3), "main", true));
+    let client = fixedGrant::ok(3);
+    assert!(on_main_window_focus_with_client(&collector, &client, "main", true));
+    assert!(collector.pending_own_focus().is_empty());
+    let seen = client.seen.lock().expect("seen");
+    assert_eq!(seen.len(), 1);
+}
+
+#[test]
+fn failed_submit_keeps_the_event_id_for_retry() {
+    let collector = wayland();
+    let failing = fixedGrant {
+        generation: 4,
+        fail_submit: true,
+        seen: std::sync::Mutex::new(Vec::new()),
+    };
+    assert!(on_main_window_focus_with_client(&collector, &failing, "main", true));
     let pending = collector.pending_own_focus();
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].grant_generation, 3);
+    assert_eq!(pending[0].grant_generation, 4);
+    assert_eq!(pending[0].attempts, 1);
+    let id = pending[0].event_id.clone();
+    let client = fixedGrant::ok(4);
+    collector.apply_runtime_grant(SourceKind::OwnFocus, 4, true, false);
+    assert!(on_main_window_focus_with_client(&collector, &client, "main", false));
+    let seen = client.seen.lock().expect("seen");
+    assert!(seen.iter().any(|event_id| event_id == &id));
+    assert!(collector.pending_own_focus().is_empty());
 }
 
 #[test]

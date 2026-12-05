@@ -294,11 +294,14 @@ fn detect_session() -> String {
 /// does not decide the generation itself.
 pub trait GrantClient {
     fn authorize_own_focus(&self) -> Result<u64, String>;
+    fn submit_focus(&self, event: &FocusEvent) -> Result<(), String>;
 }
 
 /// Applies one desktop window focus event for the main window. Other window
 /// labels are ignored. When no runtime grant is cached, client is asked once.
-/// A client error does not authorize the source.
+/// A client error does not authorize the source. A noted event is submitted
+/// with the generation the runtime returned. A failed submit stays queued
+/// under the same event_id and is retried on the next focus.
 pub fn on_main_window_focus_with_client(
     collector: &Collector,
     client: &dyn GrantClient,
@@ -317,7 +320,26 @@ pub fn on_main_window_focus_with_client(
             _ => return false,
         }
     }
-    collector.note_own_focus(focused)
+    let noted = collector.note_own_focus(focused);
+    flush_pending_focus(collector, client);
+    noted
+}
+
+fn flush_pending_focus(collector: &Collector, client: &dyn GrantClient) {
+    let pending = collector.pending_own_focus();
+    for event in pending {
+        if event.grant_generation == 0 {
+            continue;
+        }
+        match client.submit_focus(&event) {
+            Ok(()) => {
+                collector.ack_own_focus(&event.event_id);
+            }
+            Err(_) => {
+                collector.retry_own_focus(&event.event_id);
+            }
+        }
+    }
 }
 
 /// Applies one desktop window focus event for the main window. Other window
