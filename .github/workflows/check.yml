@@ -18,7 +18,7 @@ jobs:
       - name: system deps for tauri
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - name: build web gui
         run: |
           npm ci --prefix web
@@ -67,7 +67,7 @@ jobs:
       - name: system deps for the deb build
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf xvfb
+          sudo apt-get install -y pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf xvfb
       - name: install npm deps
         run: |
           npm ci --prefix web
@@ -95,3 +95,64 @@ jobs:
           fi
           echo "window exited early with $code"
           exit 1
+      - name: window focus behavior chain
+        env:
+          LUCKYAGENT_BEHAVIOR_E2E: "1"
+          LUCKYAGENT_BEHAVIOR_URL: http://127.0.0.1:8766
+          LUCKYAGENT_BEHAVIOR_TOKEN: ci-behavior-token
+          LUCKYAGENT_E2E_HOME: /tmp/behavior-e2e
+          LUCKYAGENT_BEHAVIOR_E2E_PROVIDER: /tmp/behavior-e2e/calls.jsonl
+          LUCKYAGENT_BEHAVIOR_E2E_BATCH: "3"
+          # Pinned. A moving branch tip is not an acceptance input.
+          LUCKYAGENT_RUNTIME_SHA: 736a53e9d92a09b99445603919ff457e102ab446
+        run: |
+          sudo apt-get install -y golang-go xdotool openbox xterm x11-utils sqlite3 at-spi2-core dbus
+          git clone --depth 1 https://github.com/yurika0211/luckyagent-runtime.git /tmp/luckyagent-runtime
+          git -C /tmp/luckyagent-runtime fetch --depth 1 origin "$LUCKYAGENT_RUNTIME_SHA"
+          git -C /tmp/luckyagent-runtime checkout --detach "$LUCKYAGENT_RUNTIME_SHA"
+          test "$(git -C /tmp/luckyagent-runtime rev-parse HEAD)" = "$LUCKYAGENT_RUNTIME_SHA"
+          (cd /tmp/luckyagent-runtime && go build -o /tmp/behavior-e2e-bin ./cmd/behavior-e2e)
+          /tmp/behavior-e2e-bin >/tmp/behavior-runtime.log 2>&1 &
+          echo $! >/tmp/behavior-runtime.pid
+          ready=0
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8766/behavior/grant/status \
+              -H "Authorization: Bearer ci-behavior-token" -H 'Content-Type: application/json' \
+              -d '{"source":"own_focus","device_id":"desktop"}' | grep -q '"generation":0'; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = 1
+          bin=$(find src-tauri/target/release -maxdepth 1 -type f -executable ! -name '*.d' | head -n 1)
+          test -n "$bin"
+          chmod +x .github/behavior-window-chain.sh
+          set +e
+          DESKTOP_BIN="$bin" BEHAVIOR_PID_FILE=/tmp/behavior-runtime.pid .github/behavior-window-chain.sh
+          code=$?
+          set -e
+          if [ "$code" != 0 ]; then
+            mkdir -p /tmp/behavior-failure
+            xwininfo -root -tree > /tmp/behavior-failure/window-tree.txt 2>&1 || true
+            xdotool search --class luckyagent-desktop getwindowpid %@ > /tmp/behavior-failure/window-pid.txt 2>&1 || true
+            cp /tmp/desktop.log /tmp/behavior-failure/desktop.log 2>/dev/null || true
+            cp /tmp/behavior-runtime.log /tmp/behavior-failure/behavior-runtime.log 2>/dev/null || true
+            cp /tmp/openbox.log /tmp/behavior-failure/openbox.log 2>/dev/null || true
+            cp /tmp/behavior-e2e/calls.jsonl /tmp/behavior-failure/calls.jsonl 2>/dev/null || true
+            if [ -f /tmp/behavior-e2e/runtime/behavior.db ]; then
+              sqlite3 /tmp/behavior-e2e/runtime/behavior.db '.dump' > /tmp/behavior-failure/behavior.sql 2>&1 || true
+            fi
+          fi
+          echo "desktop log:"
+          tail -n 80 /tmp/desktop.log || true
+          echo "runtime log:"
+          tail -n 40 /tmp/behavior-runtime.log || true
+          exit "$code"
+      - name: upload behavior failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: behavior-window-failure
+          path: /tmp/behavior-failure
+          if-no-files-found: ignore

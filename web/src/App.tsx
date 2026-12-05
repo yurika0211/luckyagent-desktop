@@ -2839,6 +2839,36 @@ export function App() {
                   浏览器模式下 token 保存在本浏览器。
                 </p>
               )}
+              {desktopBridge()?.authorizeOwnFocus ? (
+                <div className="popover-actions">
+                  <button
+                    className="ghost"
+                    type="button"
+                    onClick={() => {
+                      const run = desktopBridge()?.authorizeOwnFocus;
+                      if (!run) return;
+                      void run()
+                        .then((generation) => pushFeed(`本窗口焦点已授权，代次 ${generation}`))
+                        .catch((err: unknown) => pushFeed(`本窗口焦点授权失败: ${String(err)}`));
+                    }}
+                  >
+                    授权本窗口焦点
+                  </button>
+                  <button
+                    className="ghost"
+                    type="button"
+                    onClick={() => {
+                      const run = desktopBridge()?.revokeOwnFocus;
+                      if (!run) return;
+                      void run()
+                        .then((generation) => pushFeed(`本窗口焦点已撤销，代次 ${generation}`))
+                        .catch((err: unknown) => pushFeed(`本窗口焦点撤销失败: ${String(err)}`));
+                    }}
+                  >
+                    撤销本窗口焦点
+                  </button>
+                </div>
+              ) : null}
               <div className="popover-actions">
                 <button className="ghost" type="button" onClick={() => void loadSessionHistory()}>读取历史</button>
                 <button className="ghost" type="button" onClick={() => void createSession()}>新建会话</button>

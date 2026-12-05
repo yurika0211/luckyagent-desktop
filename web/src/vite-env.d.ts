@@ -14,6 +14,10 @@ declare global {
     restartRight?: 'owned' | 'attached' | 'none';
     /** Restarts only the child this window started. False means the shell refused. */
     restartOwned?: () => Promise<boolean>;
+    /** User confirms collection of this window's own focus. Returns the runtime generation. */
+    authorizeOwnFocus?: () => Promise<number>;
+    /** User revokes that grant. A later focus records nothing. */
+    revokeOwnFocus?: () => Promise<number>;
     windowControl?: (action: 'close' | 'minimize' | 'maximize') => Promise<boolean>;
   }
 
