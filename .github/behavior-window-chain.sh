@@ -92,17 +92,29 @@ launch
 identify
 show_once
 python3 - << PY
-import sqlite3
+import pathlib, sqlite3
 db = sqlite3.connect("$DB")
 n = db.execute("select count(*) from behavior_events").fetchone()[0]
-print("assert under N", n)
-if n != 1:
-    raise SystemExit("authorized under N expected exactly one event")
+focused = db.execute("select count(*) from behavior_events where summary = 'LuckyAgent window focused'").fetchone()[0]
+batch = int("${LUCKYAGENT_BEHAVIOR_E2E_BATCH:-2}")
+calls = pathlib.Path("${LUCKYAGENT_BEHAVIOR_E2E_PROVIDER:-/tmp/behavior-e2e/calls.jsonl}")
+lines = calls.read_text().splitlines() if calls.exists() else []
+print("assert under N", n, "focused", focused, "calls", len(lines), "batch", batch)
+# One map emits Focused and may also emit Blurred. Both are real events.
+# Under N means the batch is not full yet, so the model has not been called.
+if focused != 1 or n >= batch or lines:
+    raise SystemExit("authorized under N called the model or missed the focus")
 PY
+BEFORE=$(python3 - << PY
+import sqlite3
+db = sqlite3.connect("$DB")
+print(db.execute("select count(*) from behavior_events").fetchone()[0])
+PY
+)
 FIRST=$(python3 - << PY
 import sqlite3
 db = sqlite3.connect("$DB")
-print(db.execute("select event_id from behavior_events").fetchone()[0])
+print(db.execute("select event_id from behavior_events where summary = 'LuckyAgent window focused'").fetchone()[0])
 PY
 )
 # Same event_id again, through the running window, not a new HTTP client.
@@ -116,8 +128,8 @@ python3 - << PY
 import sqlite3
 db = sqlite3.connect("$DB")
 n = db.execute("select count(*) from behavior_events").fetchone()[0]
-print("assert duplicate", n)
-if n != 1:
+print("assert duplicate", n, "before", $BEFORE)
+if n != $BEFORE:
     raise SystemExit("replaying the same focus event_id changed the stored count")
 PY
 stop_desktop
@@ -132,9 +144,11 @@ n = db.execute("select count(*) from behavior_events").fetchone()[0]
 proposals = db.execute("select count(*) from behavior_proposals").fetchone()[0]
 calls = pathlib.Path("${LUCKYAGENT_BEHAVIOR_E2E_PROVIDER:-/tmp/behavior-e2e/calls.jsonl}")
 lines = calls.read_text().splitlines() if calls.exists() else []
-print("assert full N", n, proposals, len(lines))
-if n != 2 or proposals < 1 or len(lines) != 1:
+batch = int("${LUCKYAGENT_BEHAVIOR_E2E_BATCH:-2}")
+print("assert full N", n, proposals, len(lines), "batch", batch)
+if n < batch or proposals < 1 or len(lines) != 1:
     raise SystemExit("full batch did not produce one model call and one proposal")
+pathlib.Path("/tmp/full-count.txt").write_text(str(n))
 if any(row[0] == 0 for row in db.execute("select grant_generation from behavior_events")):
     raise SystemExit("an event was stored with generation 0")
 PY
@@ -151,8 +165,8 @@ python3 - << PY
 import sqlite3
 db = sqlite3.connect("$DB")
 n = db.execute("select count(*) from behavior_events").fetchone()[0]
-print("assert revoke", n)
-if n != 2:
+print("assert revoke", n, "before", int(open("/tmp/full-count.txt").read()))
+if n != int(open("/tmp/full-count.txt").read()):
     raise SystemExit("revoke did not stop new events")
 PY
 if [ -n "${BEHAVIOR_PID_FILE:-}" ]; then
@@ -169,7 +183,7 @@ events = db.execute("select count(*) from behavior_events").fetchone()[0]
 proposals = db.execute("select count(*) from behavior_proposals").fetchone()[0]
 grant = list(db.execute("select generation, authorized from behavior_grants"))
 print("assert restart", events, proposals, grant)
-if events != 2 or proposals < 1:
+if events != int(open("/tmp/full-count.txt").read()) or proposals < 1:
     raise SystemExit("restart lost the batch")
 if not grant or grant[0][1] not in (0, False):
     raise SystemExit("restart restored a revoked grant")

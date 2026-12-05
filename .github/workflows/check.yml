@@ -102,7 +102,7 @@ jobs:
           LUCKYAGENT_BEHAVIOR_TOKEN: ci-behavior-token
           LUCKYAGENT_E2E_HOME: /tmp/behavior-e2e
           LUCKYAGENT_BEHAVIOR_E2E_PROVIDER: /tmp/behavior-e2e/calls.jsonl
-          LUCKYAGENT_BEHAVIOR_E2E_BATCH: "2"
+          LUCKYAGENT_BEHAVIOR_E2E_BATCH: "3"
           # Pinned. A moving branch tip is not an acceptance input.
           LUCKYAGENT_RUNTIME_SHA: 57cde0a34e1ef11f4d6c08cf02798e5029e22cee
         run: |
