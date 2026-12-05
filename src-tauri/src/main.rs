@@ -122,11 +122,7 @@ fn main() {
             }
             if std::env::var("LUCKYAGENT_BEHAVIOR_E2E").ok().as_deref() == Some("1") {
                 if let Some(window) = app.get_webview_window("main") {
-                    thread::spawn(move || {
-                        thread::sleep(Duration::from_secs(1));
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    });
+                    let _ = window.show();
                 }
             }
             Ok(())
