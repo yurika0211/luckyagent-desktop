@@ -123,8 +123,12 @@ jobs:
           bin=$(find src-tauri/target/release -maxdepth 1 -type f -executable ! -name '*.d' | head -n 1)
           test -n "$bin"
           chmod +x .github/behavior-window-chain.sh
+          set +e
           DESKTOP_BIN="$bin" .github/behavior-window-chain.sh
+          code=$?
+          set -e
           echo "desktop log:"
           tail -n 40 /tmp/desktop.log || true
           echo "runtime log:"
           tail -n 40 /tmp/behavior-runtime.log || true
+          exit "$code"

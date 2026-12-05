@@ -27,12 +27,15 @@ launch() {
 # windowfocus sends the X input focus. windowactivate only asks the window
 # manager and does not emit GTK focus-in on this Xvfb session.
 focus_main() {
-  wid=$(xdotool search --name "LuckyAgent Dashboard" | head -n 1)
-  test -n "$wid"
-  xdotool windowmap "$wid"
-  xdotool windowactivate --sync "$wid" || true
-  xdotool windowfocus --sync "$wid"
-  echo "focused $wid"
+  echo "windows:"
+  xdotool search --name "." getwindowname %@ || true
+  mapfile -t ids < <(xdotool search --name LuckyAgent || true)
+  test "${#ids[@]}" -gt 0
+  for wid in "${ids[@]}"; do
+    xdotool windowmap "$wid" || true
+    xdotool windowfocus --sync "$wid" || true
+    echo "focused $wid"
+  done
 }
 launch
 focus_main
