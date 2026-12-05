@@ -24,11 +24,20 @@ launch() {
   echo $! >/tmp/desktop.pid
   sleep 8
 }
-focus_main() { xdotool search --name LuckyAgent windowactivate --sync; }
+# windowfocus sends the X input focus. windowactivate only asks the window
+# manager and does not emit GTK focus-in on this Xvfb session.
+focus_main() {
+  wid=$(xdotool search --name "LuckyAgent Dashboard" | head -n 1)
+  test -n "$wid"
+  xdotool windowmap "$wid"
+  xdotool windowactivate --sync "$wid" || true
+  xdotool windowfocus --sync "$wid"
+  echo "focused $wid"
+}
 launch
 focus_main
 sleep 2
-xdotool search --class XTerm windowactivate --sync
+xdotool windowfocus --sync $(xdotool search --class XTerm | head -n 1)
 sleep 1
 focus_main
 sleep 2
@@ -48,7 +57,13 @@ kill "$(cat /tmp/desktop.pid)" || true
 sleep 2
 launch
 focus_main
+sleep 2
+xdotool windowfocus --sync $(xdotool search --class XTerm | head -n 1)
+sleep 1
+focus_main
 sleep 4
+echo "windows:"
+xdotool search --name "" getwindowname %@ || true
 SESSION
 
 chmod +x /tmp/window-session.sh
