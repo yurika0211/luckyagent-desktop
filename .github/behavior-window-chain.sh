@@ -24,18 +24,21 @@ launch() {
   echo $! >/tmp/desktop.pid
   sleep 8
 }
-# windowfocus sends the X input focus. windowactivate only asks the window
-# manager and does not emit GTK focus-in on this Xvfb session.
+# A click inside the window makes GTK emit focus-in. windowactivate and
+# windowfocus alone did not, on this Xvfb plus openbox session.
 focus_main() {
   echo "windows:"
   xdotool search --name "." getwindowname %@ || true
-  mapfile -t ids < <(xdotool search --name LuckyAgent || true)
+  mapfile -t ids < <(xdotool search --name luckyagent-desktop || true)
   test "${#ids[@]}" -gt 0
-  for wid in "${ids[@]}"; do
-    xdotool windowmap "$wid" || true
-    xdotool windowfocus --sync "$wid" || true
-    echo "focused $wid"
-  done
+  wid="${ids[0]}"
+  xdotool windowmap "$wid"
+  xdotool windowmove "$wid" 100 100
+  xdotool windowsize "$wid" 800 600
+  xdotool windowactivate --sync "$wid" || true
+  xdotool mousemove --window "$wid" 200 200
+  xdotool click --window "$wid" 1
+  echo "clicked $wid"
 }
 launch
 focus_main
