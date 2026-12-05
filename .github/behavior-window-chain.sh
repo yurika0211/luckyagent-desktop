@@ -24,31 +24,34 @@ launch() {
   echo $! >/tmp/desktop.pid
   sleep 8
 }
-# WebKit's child window accepts X focus without emitting GTK focus-in on the
-# GtkWindow. Minimize and map the top-level window owned by the desktop pid.
-focus_main() {
-  echo "tree:"
-  xwininfo -root -tree | head -n 40 || true
-  mapfile -t ids < <(xdotool search --pid "$(cat /tmp/desktop.pid)" || true)
-  echo "pid windows: ${ids[*]:-none}"
-  test "${#ids[@]}" -gt 0
-  wid="${ids[0]}"
-  for candidate in "${ids[@]}"; do
-    parent=$(xwininfo -id "$candidate" | awk -F: '/Parent window id/{print $2}')
-    echo "candidate $candidate parent $parent"
-    case "$parent" in
-      *"root"*) wid="$candidate" ;;
-    esac
-  done
-  xdotool windowminimize --sync "$wid"
-  sleep 1
+# The packaged window comes up at 10x10. GTK ignores focus-in until it has a
+# real size. Resize it, give focus to xterm, then give focus back.
+show_main() {
+  wid=$(xdotool search --name luckyagent-desktop | head -n 1)
+  test -n "$wid"
   xdotool windowmap "$wid"
   xdotool windowmove "$wid" 40 40
-  xdotool windowsize "$wid" 900 700
+  xdotool windowsize "$wid" 960 640
+  echo "sized $wid"
+  xwininfo -id "$wid" | awk '/Width:|Height:|Map State:|Absolute/'
+}
+focus_main() {
+  wid=$(xdotool search --name luckyagent-desktop | head -n 1)
+  test -n "$wid"
+  xterm_id=$(xdotool search --class XTerm | head -n 1 || true)
+  if [ -n "$xterm_id" ]; then
+    xdotool windowfocus --sync "$xterm_id" || true
+    sleep 1
+  fi
+  xdotool windowactivate --sync "$wid" || true
   xdotool windowfocus --sync "$wid" || true
-  echo "restored $wid focus=$(xdotool getwindowfocus)"
+  xdotool mousemove --window "$wid" 200 200
+  xdotool click --window "$wid" 1
+  echo "focused $wid now=$(xdotool getwindowfocus)"
 }
 launch
+show_main
+sleep 1
 focus_main
 sleep 2
 focus_main
@@ -65,6 +68,7 @@ curl -sf -H "Authorization: Bearer ci-behavior-token" -H "Content-Type: applicat
   -d '{"source":"own_focus","device_id":"desktop","confirm":true}' \
   http://127.0.0.1:8766/behavior/grant
 echo
+show_main
 focus_main
 sleep 5
 SESSION
