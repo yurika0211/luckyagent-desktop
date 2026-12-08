@@ -7,11 +7,14 @@ use std::env;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
+use serde::Serialize;
+
 #[cfg(test)]
 #[path = "collector_test.rs"]
 mod collector_test;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SourceKind {
     ForegroundApp,
     WindowTitle,
@@ -28,16 +31,17 @@ impl SourceKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SourceStatus {
     pub kind: SourceKind,
     pub available: bool,
     pub reason: String,
     pub authorized: bool,
     pub paused: bool,
+    pub generation: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PlatformReport {
     pub session: String,
     pub x11: SourceStatus,
@@ -108,12 +112,29 @@ impl Collector {
 
     /// Copies the generation the runtime just stored. The desktop does not
     /// invent the next generation. A zero generation is not a grant.
+    /// Revoking (`!authorized && !paused`, or a generation change while
+    /// unauthorized) drops unconsumed queued focus events so stale-generation
+    /// events can never be flushed later.
     pub fn apply_runtime_grant(&self, kind: SourceKind, generation: u64, authorized: bool, paused: bool) {
         let mut inner = self.inner.lock().expect("collector lock");
+        let prev_generation = inner.grant(kind).generation;
+        let is_authorized = authorized && generation > 0 && !paused;
         let grant = inner.grant_mut(kind);
         grant.generation = generation;
-        grant.authorized = authorized && generation > 0;
-        grant.paused = paused;
+        grant.authorized = is_authorized;
+        grant.paused = paused && generation > 0;
+        if kind == SourceKind::OwnFocus {
+            if !is_authorized && (!paused || generation != prev_generation || generation == 0) {
+                inner.focus.clear();
+            } else if is_authorized && prev_generation != 0 && generation != prev_generation {
+                inner.focus.retain(|event| event.grant_generation == generation);
+            }
+        }
+    }
+
+    /// Current runtime grant generation cached for `own_focus`.
+    pub fn own_focus_generation(&self) -> u64 {
+        self.inner.lock().expect("collector lock").own_focus.generation
     }
 
     /// Records one focus change of this LuckyAgent window when own_focus is
@@ -201,16 +222,38 @@ impl Collector {
     }
 
     pub fn pause(&self, kind: SourceKind) {
-        self.inner.lock().expect("collector lock").grant_mut(kind).paused = true;
+        let mut inner = self.inner.lock().expect("collector lock");
+        let grant = inner.grant_mut(kind);
+        if grant.generation > 0 {
+            grant.authorized = false;
+            grant.paused = true;
+        }
+    }
+
+    pub fn resume(&self, kind: SourceKind) -> bool {
+        let mut inner = self.inner.lock().expect("collector lock");
+        let grant = inner.grant_mut(kind);
+        if grant.generation == 0 || !grant.paused {
+            return false;
+        }
+        grant.authorized = true;
+        grant.paused = false;
+        true
     }
 
     pub fn revoke(&self, kind: SourceKind) -> u64 {
         let mut inner = self.inner.lock().expect("collector lock");
-        let grant = inner.grant_mut(kind);
-        grant.authorized = false;
-        grant.paused = true;
-        let next = grant.generation.saturating_add(1);
-        grant.generation = next;
+        let next = {
+            let grant = inner.grant_mut(kind);
+            grant.authorized = false;
+            grant.paused = false;
+            let next = grant.generation.saturating_add(1);
+            grant.generation = next;
+            next
+        };
+        if kind == SourceKind::OwnFocus {
+            inner.focus.clear();
+        }
         next
     }
 
@@ -231,11 +274,12 @@ impl Collector {
         PlatformReport {
             session: inner.session.clone(),
             x11: SourceStatus {
-                kind: SourceKind::WindowTitle,
+                kind: SourceKind::ForegroundApp,
                 available: false,
-                reason: format!("window title collection is unavailable on {}", inner.session),
+                reason: format!("foreground app collection is unavailable on {}", inner.session),
                 authorized: false,
-                paused: inner.window_title.paused,
+                paused: inner.foreground.paused,
+                generation: 0,
             },
             wayland: SourceStatus {
                 kind: SourceKind::WindowTitle,
@@ -249,6 +293,7 @@ impl Collector {
                 },
                 authorized: false,
                 paused: inner.window_title.paused,
+                generation: 0,
             },
             own_focus: SourceStatus {
                 kind: SourceKind::OwnFocus,
@@ -256,6 +301,7 @@ impl Collector {
                 reason: String::new(),
                 authorized: inner.own_focus.authorized,
                 paused: inner.own_focus.paused,
+                generation: inner.own_focus.generation,
             },
         }
     }
@@ -310,6 +356,9 @@ fn detect_session() -> String {
 /// reads the stored row and must not create one.
 pub trait GrantClient {
     fn authorize_own_focus(&self) -> Result<u64, String>;
+    fn pause_own_focus(&self) -> Result<u64, String>;
+    fn resume_own_focus(&self) -> Result<u64, String>;
+    fn revoke_own_focus(&self) -> Result<u64, String>;
     fn current_own_focus(&self) -> Result<(u64, bool, bool), String>;
     fn submit_focus(&self, event: &FocusEvent) -> Result<(), String>;
 }
@@ -332,8 +381,11 @@ pub fn on_main_window_focus_with_client(
         Ok((generation, true, false)) if generation > 0 => {
             collector.apply_runtime_grant(SourceKind::OwnFocus, generation, true, false);
         }
-        _ => {
-            collector.apply_runtime_grant(SourceKind::OwnFocus, 0, false, true);
+        Ok((generation, _, paused)) => {
+            collector.apply_runtime_grant(SourceKind::OwnFocus, generation, false, paused);
+            return false;
+        }
+        Err(_) => {
             return false;
         }
     }

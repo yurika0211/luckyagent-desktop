@@ -56,7 +56,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             save_desktop_key,
             restart_desktop_lh,
+            get_collection_status,
             authorize_own_window_focus,
+            pause_own_window_focus,
+            resume_own_window_focus,
             revoke_own_window_focus
         ])
         .on_page_load(|webview, payload| {
@@ -96,9 +99,15 @@ fn main() {
                 }
                 Err(LaunchClaim::First) => {}
             }
-            if let Ok(stored) = SessionSecret.read() {
-                if let Ok(mut slot) = app.state::<HostState>().api_key.lock() {
-                    *slot = stored;
+            let has_behavior_token_env = std::env::var("LUCKYAGENT_BEHAVIOR_TOKEN")
+                .ok()
+                .map(|value| !value.trim().is_empty())
+                .unwrap_or(false);
+            if !has_behavior_token_env {
+                if let Ok(stored) = SessionSecret.read() {
+                    if let Ok(mut slot) = app.state::<HostState>().api_key.lock() {
+                        *slot = stored;
+                    }
                 }
             }
             let path = lh_host::config_path(&env);
@@ -146,7 +155,7 @@ fn main() {
                             let _ = std::fs::write(path, "");
                             let quoted = serde_json::to_string(label).unwrap_or_else(|_| "\"\"".to_string());
                             let script = format!(
-                                "(function(){{var want={quoted};function find(){{var nodes=document.querySelectorAll('button');for(var i=0;i<nodes.length;i++){{if((nodes[i].textContent||'').trim()===want)return nodes[i];}}return null;}}var found=find();if(found){{found.click();return;}}var chip=document.querySelector('button.status-chip');if(chip)chip.click();setTimeout(function(){{var again=find();if(again)again.click();}},50);}})()"
+                                "(function(){{var want={quoted};function find(){{var nodes=document.querySelectorAll('button');for(var i=0;i<nodes.length;i++){{if((nodes[i].textContent||'').trim()===want)return nodes[i];}}return null;}}var tries=0;function attempt(){{var found=find();if(found&&!found.disabled){{found.click();return;}}if(tries===0){{var chip=document.querySelector('button.status-chip');if(chip)chip.click();}}tries++;if(tries<15)setTimeout(attempt,100);}}attempt();}})()"
                             );
                             let _ = click.eval(script);
                         }
@@ -286,12 +295,43 @@ impl RuntimeGrant {
         stream
             .read_to_string(&mut response)
             .map_err(|err| err.to_string())?;
-        let payload = response
-            .split_once("\r\n\r\n")
-            .map(|(_, body)| body.to_string())
-            .unwrap_or(response);
-        Ok(payload)
+        parse_http_json_response(&response)
     }
+}
+
+fn parse_http_json_response(response: &str) -> Result<String, String> {
+    let (head, body) = response
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| "invalid http response from behavior ingress".to_string())?;
+    let status_line = head.lines().next().unwrap_or("").trim();
+    let code: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|part| part.parse().ok())
+        .ok_or_else(|| format!("malformed http status line: {status_line}"))?;
+    if !(200..300).contains(&code) {
+        let detail = body.trim();
+        if detail.is_empty() {
+            return Err(format!("behavior ingress returned HTTP {code}"));
+        }
+        return Err(format!("behavior ingress returned HTTP {code}: {detail}"));
+    }
+    Ok(body.to_string())
+}
+
+fn parse_json_payload(payload: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str::<serde_json::Value>(payload.trim())
+        .map_err(|err| format!("invalid json from behavior ingress: {err}"))
+}
+
+fn json_reason(value: &serde_json::Value, fallback: &str) -> String {
+    value
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback)
+        .to_string()
 }
 
 impl lh_host::collector::GrantClient for RuntimeGrant {
@@ -300,10 +340,63 @@ impl lh_host::collector::GrantClient for RuntimeGrant {
             "/behavior/grant",
             r#"{"source":"own_focus","device_id":"desktop","confirm":true}"#,
         )?;
-        let generation = json_u64(&payload, "generation");
-        let authorized = payload.contains("\"authorized\":true") || payload.contains("\"authorized\": true");
+        let value = parse_json_payload(&payload)?;
+        let generation = value.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
+        let authorized = value
+            .get("authorized")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         if !authorized || generation == 0 {
-            return Err("runtime refused the focus grant".to_string());
+            return Err(json_reason(&value, "runtime refused the focus grant"));
+        }
+        Ok(generation)
+    }
+
+    fn pause_own_focus(&self) -> Result<u64, String> {
+        let payload = self.post_json(
+            "/behavior/grant",
+            r#"{"source":"own_focus","device_id":"desktop","pause":true}"#,
+        )?;
+        let value = parse_json_payload(&payload)?;
+        let generation = value.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
+        let paused = value.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+        if !paused || generation == 0 {
+            return Err(json_reason(&value, "runtime refused the pause"));
+        }
+        Ok(generation)
+    }
+
+    fn resume_own_focus(&self) -> Result<u64, String> {
+        let payload = self.post_json(
+            "/behavior/grant",
+            r#"{"source":"own_focus","device_id":"desktop","resume":true}"#,
+        )?;
+        let value = parse_json_payload(&payload)?;
+        let generation = value.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
+        let authorized = value
+            .get("authorized")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let paused = value.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+        if !authorized || paused || generation == 0 {
+            return Err(json_reason(&value, "runtime refused the resume"));
+        }
+        Ok(generation)
+    }
+
+    fn revoke_own_focus(&self) -> Result<u64, String> {
+        let payload = self.post_json(
+            "/behavior/grant",
+            r#"{"source":"own_focus","device_id":"desktop","confirm":true,"revoke":true}"#,
+        )?;
+        let value = parse_json_payload(&payload)?;
+        let generation = value.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
+        let revoked = value
+            .get("revoked")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if !revoked || generation == 0 {
+            return Err(json_reason(&value, "runtime refused the revoke"));
         }
         Ok(generation)
     }
@@ -313,10 +406,14 @@ impl lh_host::collector::GrantClient for RuntimeGrant {
             "/behavior/grant/status",
             r#"{"source":"own_focus","device_id":"desktop"}"#,
         )?;
-        let generation = json_u64(&payload, "generation");
-        let authorized = payload.contains("\"authorized\":true") || payload.contains("\"authorized\": true");
-        let paused = payload.contains("\"paused\":true") || payload.contains("\"paused\": true");
-        Ok((generation, authorized && generation > 0, paused))
+        let value = parse_json_payload(&payload)?;
+        let generation = value.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
+        let authorized = value
+            .get("authorized")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let paused = value.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+        Ok((generation, authorized && generation > 0 && !paused, paused && generation > 0))
     }
 
     fn submit_focus(&self, event: &lh_host::collector::FocusEvent) -> Result<(), String> {
@@ -334,14 +431,41 @@ impl lh_host::collector::GrantClient for RuntimeGrant {
         // Inserted and a legitimate duplicate are the only acknowledgements.
         // A filter drop and an authorization refusal both carry inserted:false
         // and must stay queued.
-        if payload.contains("\"inserted\":true") || payload.contains("\"inserted\": true") {
+        let value = parse_json_payload(&payload)?;
+        if value
+            .get("inserted")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
             return Ok(());
         }
-        if payload.contains("\"duplicate\":true") || payload.contains("\"duplicate\": true") {
+        if value
+            .get("duplicate")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
             return Ok(());
         }
         Err(payload)
     }
+}
+
+/// Synchronizes `own_focus` from the runtime (falling back to local state if
+/// unreachable) and returns the structured Linux collection status report.
+#[tauri::command]
+fn get_collection_status(
+    state: tauri::State<'_, HostState>,
+) -> lh_host::collector::PlatformReport {
+    let client = session_grant(&state);
+    if let Ok((generation, authorized, paused)) = client.current_own_focus() {
+        state.focus.apply_runtime_grant(
+            lh_host::collector::SourceKind::OwnFocus,
+            generation,
+            authorized,
+            paused,
+        );
+    }
+    state.focus.report()
 }
 
 /// Explicit user action from the connection popover. Focus events only read
@@ -362,6 +486,40 @@ fn authorize_own_window_focus(state: tauri::State<'_, HostState>) -> Result<u64,
     Ok(generation)
 }
 
+/// Explicit user pause. Keeps the current generation while suppressing writes.
+#[tauri::command]
+fn pause_own_window_focus(state: tauri::State<'_, HostState>) -> Result<u64, String> {
+    if std::env::var("LUCKYAGENT_BEHAVIOR_E2E").ok().as_deref() == Some("1") {
+        eprintln!("behavior-e2e pause=clicked");
+    }
+    let client = session_grant(&state);
+    let generation = client.pause_own_focus()?;
+    state.focus.apply_runtime_grant(
+        lh_host::collector::SourceKind::OwnFocus,
+        generation,
+        false,
+        true,
+    );
+    Ok(generation)
+}
+
+/// Explicit user resume. Re-enables writes under the same generation.
+#[tauri::command]
+fn resume_own_window_focus(state: tauri::State<'_, HostState>) -> Result<u64, String> {
+    if std::env::var("LUCKYAGENT_BEHAVIOR_E2E").ok().as_deref() == Some("1") {
+        eprintln!("behavior-e2e resume=clicked");
+    }
+    let client = session_grant(&state);
+    let generation = client.resume_own_focus()?;
+    state.focus.apply_runtime_grant(
+        lh_host::collector::SourceKind::OwnFocus,
+        generation,
+        true,
+        false,
+    );
+    Ok(generation)
+}
+
 /// Explicit user revoke. A later focus reads the stored row and records nothing.
 #[tauri::command]
 fn revoke_own_window_focus(state: tauri::State<'_, HostState>) -> Result<u64, String> {
@@ -369,20 +527,12 @@ fn revoke_own_window_focus(state: tauri::State<'_, HostState>) -> Result<u64, St
         eprintln!("behavior-e2e revoke=clicked");
     }
     let client = session_grant(&state);
-    let payload = client.post_json(
-        "/behavior/grant",
-        r#"{"source":"own_focus","device_id":"desktop","confirm":true,"revoke":true}"#,
-    )?;
-    let generation = json_u64(&payload, "generation");
-    let revoked = payload.contains("\"revoked\":true") || payload.contains("\"revoked\": true");
-    if !revoked || generation == 0 {
-        return Err("runtime refused the revoke".to_string());
-    }
+    let generation = client.revoke_own_focus()?;
     state.focus.apply_runtime_grant(
         lh_host::collector::SourceKind::OwnFocus,
         generation,
         false,
-        true,
+        false,
     );
     Ok(generation)
 }
@@ -403,23 +553,6 @@ fn session_grant(state: &HostState) -> RuntimeGrant {
 
 fn json_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
-}
-
-fn json_u64(payload: &str, key: &str) -> u64 {
-    let needle = format!("\"{key}\"");
-    let Some(start) = payload.find(&needle) else {
-        return 0;
-    };
-    let tail = &payload[start + needle.len()..];
-    let Some(colon) = tail.find(':') else {
-        return 0;
-    };
-    let digits: String = tail[colon + 1..]
-        .trim_start()
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit())
-        .collect();
-    digits.parse().unwrap_or(0)
 }
 
 fn status_line(session: &Session) -> String {
@@ -611,9 +744,9 @@ fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {
     let Ok(base_slot) = state.api_base.lock() else {
         return;
     };
-    let Some(base) = base_slot.clone() else {
-        return;
-    };
+    let base = base_slot
+        .clone()
+        .unwrap_or_else(|| "http://127.0.0.1:9090".to_string());
     drop(base_slot);
     // The page only learns that a key exists. The bytes stay in the shell.
     let key_present = state
@@ -635,7 +768,7 @@ fn inject_bridge<R: tauri::Runtime>(window: &WebviewWindow<R>) {
     // saveKey returns the read-back or null. The key is an argument, not a log line.
     // restartOwned is false when this window did not start lh.
     let script = format!(
-        "window.luckyDesktop = {{ platform: 'tauri', apiBase: {base_json}, apiKey: {key_json}, isElectron: false, restartRight: '{restart_right}', saveKey: function(secret) {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(null); return tauri.core.invoke('save_desktop_key', {{ secret: secret }}).then(function(value) {{ return value == null ? null : String(value); }}).catch(function() {{ return null; }}); }}, restartOwned: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(false); return tauri.core.invoke('restart_desktop_lh').then(function(value) {{ return value === true; }}).catch(function() {{ return false; }}); }}, authorizeOwnFocus: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.reject(new Error('desktop shell missing')); return tauri.core.invoke('authorize_own_window_focus'); }}, revokeOwnFocus: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.reject(new Error('desktop shell missing')); return tauri.core.invoke('revoke_own_window_focus'); }} }};"
+        "window.luckyDesktop = {{ platform: 'tauri', apiBase: {base_json}, apiKey: {key_json}, isElectron: false, restartRight: '{restart_right}', saveKey: function(secret) {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(null); return tauri.core.invoke('save_desktop_key', {{ secret: secret }}).then(function(value) {{ return value == null ? null : String(value); }}).catch(function() {{ return null; }}); }}, restartOwned: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.resolve(false); return tauri.core.invoke('restart_desktop_lh').then(function(value) {{ return value === true; }}).catch(function() {{ return false; }}); }}, getCollectionStatus: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.reject(new Error('desktop shell missing')); return tauri.core.invoke('get_collection_status'); }}, authorizeOwnFocus: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.reject(new Error('desktop shell missing')); return tauri.core.invoke('authorize_own_window_focus'); }}, pauseOwnFocus: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.reject(new Error('desktop shell missing')); return tauri.core.invoke('pause_own_window_focus'); }}, resumeOwnFocus: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.reject(new Error('desktop shell missing')); return tauri.core.invoke('resume_own_window_focus'); }}, revokeOwnFocus: function() {{ var tauri = window.__TAURI__; if (!tauri || !tauri.core || !tauri.core.invoke) return Promise.reject(new Error('desktop shell missing')); return tauri.core.invoke('revoke_own_window_focus'); }} }};"
     );
     let _ = window.eval(script);
 }

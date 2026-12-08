@@ -104,7 +104,7 @@ jobs:
           LUCKYAGENT_BEHAVIOR_E2E_PROVIDER: /tmp/behavior-e2e/calls.jsonl
           LUCKYAGENT_BEHAVIOR_E2E_BATCH: "3"
           # Pinned. A moving branch tip is not an acceptance input.
-          LUCKYAGENT_RUNTIME_SHA: 21667f8f46ee0a595fd44f6b31e17bf27b940b92
+          LUCKYAGENT_RUNTIME_SHA: e8f979420150ed93a07030eefe9b870360d51f82
         run: |
           sudo apt-get install -y golang-go xdotool openbox xterm x11-utils sqlite3 at-spi2-core dbus
           git clone --depth 1 https://github.com/yurika0211/luckyagent-runtime.git /tmp/luckyagent-runtime
@@ -134,8 +134,12 @@ jobs:
           set -e
           if [ "$code" != 0 ]; then
             mkdir -p /tmp/behavior-failure
-            xwininfo -root -tree > /tmp/behavior-failure/window-tree.txt 2>&1 || true
-            xdotool search --class luckyagent-desktop getwindowpid %@ > /tmp/behavior-failure/window-pid.txt 2>&1 || true
+            if [ ! -s /tmp/behavior-failure/window-tree.txt ]; then
+              xwininfo -root -tree > /tmp/behavior-failure/window-tree.txt 2>&1 || true
+            fi
+            if [ ! -s /tmp/behavior-failure/window-pid.txt ]; then
+              xdotool search --class luckyagent-desktop getwindowpid %@ > /tmp/behavior-failure/window-pid.txt 2>&1 || true
+            fi
             cp /tmp/desktop.log /tmp/behavior-failure/desktop.log 2>/dev/null || true
             cp /tmp/behavior-runtime.log /tmp/behavior-failure/behavior-runtime.log 2>/dev/null || true
             cp /tmp/openbox.log /tmp/behavior-failure/openbox.log 2>/dev/null || true
