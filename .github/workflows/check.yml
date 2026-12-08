@@ -103,8 +103,9 @@ jobs:
           LUCKYAGENT_E2E_HOME: /tmp/behavior-e2e
           LUCKYAGENT_BEHAVIOR_E2E_PROVIDER: /tmp/behavior-e2e/calls.jsonl
           LUCKYAGENT_BEHAVIOR_E2E_BATCH: "3"
+          LUCKYAGENT_BEHAVIOR_E2E_TOKEN_LIMIT: "1000"
           # Pinned. A moving branch tip is not an acceptance input.
-          LUCKYAGENT_RUNTIME_SHA: e8f979420150ed93a07030eefe9b870360d51f82
+          LUCKYAGENT_RUNTIME_SHA: 54b74821a4fdf5604ec44a688437974f51d06f8c
         run: |
           sudo apt-get install -y golang-go xdotool openbox xterm x11-utils sqlite3 at-spi2-core dbus
           git clone --depth 1 https://github.com/yurika0211/luckyagent-runtime.git /tmp/luckyagent-runtime
