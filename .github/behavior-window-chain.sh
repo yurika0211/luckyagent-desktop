@@ -121,15 +121,30 @@ identify() {
   xwininfo -id "$wid" | awk '/Absolute|Width:|Height:|Map State|Class:/'
 }
 
-# Map the viewable window once. On a real display GTK emits FocusIn here.
+# Map the viewable window once and ensure GTK FocusIn fired after Tauri's run
+# loop is live (page-loaded=1). Do not synthesize a second focus when show()
+# already emitted one.
 show_once() {
-  local wid
+  local wid attempt
   wid=$(cat /tmp/desktop.wid)
+  for attempt in $(seq 1 30); do
+    if grep -q "behavior-e2e page-loaded=1" /tmp/desktop.log 2>/dev/null; then
+      break
+    fi
+    sleep 0.5
+  done
   xdotool windowmap "$wid" || true
   xdotool windowactivate --sync "$wid" || true
   xdotool windowmove "$wid" 40 40 || true
   xdotool windowsize "$wid" 960 640 || true
   sleep 2
+  if ! grep -q "behavior-e2e focused=true" /tmp/desktop.log 2>/dev/null; then
+    xdotool windowunmap "$wid" || true
+    sleep 0.5
+    xdotool windowmap "$wid" || true
+    xdotool windowactivate --sync "$wid" || true
+    sleep 2
+  fi
 }
 
 # The grant buttons live in the connection popover. The shell reads the label
