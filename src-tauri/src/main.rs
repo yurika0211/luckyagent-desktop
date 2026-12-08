@@ -166,7 +166,7 @@ fn main() {
                                 move |raw| eprintln!("behavior-e2e click-diag label={diag_label} state={raw}"),
                             );
                             let script = format!(
-                                "(function(){{var want={quoted};function find(){{var nodes=document.querySelectorAll('button');for(var i=0;i<nodes.length;i++){{if((nodes[i].textContent||'').trim()===want)return nodes[i];}}return null;}}var tries=0;function attempt(){{var found=find();if(found&&!found.disabled){{found.click();return;}}if(tries===0||tries===10){{var chip=document.querySelector('button.status-chip');if(chip)chip.click();}}tries++;if(tries<40)setTimeout(attempt,100);}}attempt();}})()"
+                                "(function(){{var want={quoted};function find(){{var nodes=document.querySelectorAll('button');for(var i=0;i<nodes.length;i++){{if((nodes[i].textContent||'').trim()===want)return nodes[i];}}return null;}}var tries=0;function attempt(){{var found=find();if(found&&!found.disabled){{found.click();return;}}if(tries===0&&!document.querySelector('.connection-popover')){{var chip=document.querySelector('button.status-chip');if(chip)chip.click();}}tries++;if(tries<40)setTimeout(attempt,100);}}attempt();}})()"
                             );
                             let _ = click.eval(script);
                         }

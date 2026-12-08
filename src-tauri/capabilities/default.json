@@ -3,5 +3,13 @@
   "identifier": "default",
   "description": "M2 loads the loopback Vite GUI. Rust eval only. No shell, no remote navigation.",
   "windows": ["main"],
-  "permissions": ["allow-save-desktop-key", "allow-restart-desktop-lh"]
+  "permissions": [
+    "allow-save-desktop-key",
+    "allow-restart-desktop-lh",
+    "allow-get-collection-status",
+    "allow-authorize-own-window-focus",
+    "allow-pause-own-window-focus",
+    "allow-resume-own-window-focus",
+    "allow-revoke-own-window-focus"
+  ]
 }
