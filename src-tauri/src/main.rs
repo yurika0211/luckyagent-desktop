@@ -172,12 +172,39 @@ fn main() {
                         }
                     });
                 }
-                // SIGUSR1 replays the last focus with the same event_id.
-                // A second map would mint a new id and would not be a duplicate.
+                // Replay the last focus with the same event_id. WebKitGTK's
+                // JavaScriptCore installs its own SIGUSR1 handler on Linux, so
+                // support both a trigger file (/tmp/behavior-e2e-replay) and
+                // SIGUSR1.
                 let state = app.state::<HostState>();
                 let collector = state.focus.clone();
                 let base = state.api_base.lock().ok().and_then(|slot| slot.clone());
                 let token = state.api_key.lock().ok().and_then(|slot| slot.clone());
+                let replay_collector = collector.clone();
+                let replay_base = base.clone();
+                let replay_token = token.clone();
+                thread::spawn(move || {
+                    let path = "/tmp/behavior-e2e-replay";
+                    loop {
+                        thread::sleep(Duration::from_millis(200));
+                        let Ok(cmd) = std::fs::read_to_string(path) else {
+                            continue;
+                        };
+                        if cmd.trim().is_empty() {
+                            continue;
+                        }
+                        let _ = std::fs::write(path, "");
+                        let Some(event) = replay_collector.last_noted_focus() else {
+                            eprintln!("behavior-e2e replay=none");
+                            continue;
+                        };
+                        let client = RuntimeGrant::from_session(replay_base.clone(), replay_token.clone());
+                        match client.submit_focus(&event) {
+                            Ok(()) => eprintln!("behavior-e2e replay={}", event.event_id),
+                            Err(err) => eprintln!("behavior-e2e replay-error={err}"),
+                        }
+                    }
+                });
                 thread::spawn(move || {
                     let mut signals = signal_hook::iterator::Signals::new([signal_hook::consts::SIGUSR1])
                         .expect("sigusr1");

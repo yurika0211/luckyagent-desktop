@@ -62,6 +62,7 @@ launch() {
   fi
   : > /tmp/desktop.log
   : > /tmp/behavior-e2e-click
+  : > /tmp/behavior-e2e-replay
   env \
     GDK_BACKEND=x11 \
     GDK_CORE_DEVICE_EVENTS=1 \
@@ -245,8 +246,13 @@ print(db.execute("select event_id from behavior_events where summary = 'LuckyAge
 PY
 )
 # Same event_id again, through the running window, not a new HTTP client.
-kill -USR1 "$(cat /tmp/desktop.pid)"
-sleep 2
+printf 'replay\n' > /tmp/behavior-e2e-replay
+for _ in $(seq 1 16); do
+  if grep -q "behavior-e2e replay=$FIRST" /tmp/desktop.log; then
+    break
+  fi
+  sleep 0.5
+done
 if ! grep -q "behavior-e2e replay=$FIRST" /tmp/desktop.log; then
   echo "duplicate replay did not leave the window process"
   exit 1
@@ -328,7 +334,7 @@ PY
 
 # Revoke regression: revoke via UI button, verify new focus stops recording.
 click_button "撤销本窗口焦点" "behavior-e2e revoke=clicked"
-REVOKED_GEN=$(wait_grant_state 0 0)
+REVOKED_GEN=$(wait_grant_state 0 1)
 echo "assert revoked generation=$REVOKED_GEN"
 REVOKE_COUNT=$(event_count)
 echo "$REVOKE_COUNT" > /tmp/full-count.txt
