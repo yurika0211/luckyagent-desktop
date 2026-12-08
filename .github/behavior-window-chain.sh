@@ -65,6 +65,8 @@ launch() {
   env \
     GDK_BACKEND=x11 \
     GDK_CORE_DEVICE_EVENTS=1 \
+    WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+    WEBKIT_DISABLE_COMPOSITING_MODE=1 \
     LUCKYAGENT_BEHAVIOR_E2E=1 \
     LUCKYAGENT_BEHAVIOR_URL="$BEHAVIOR_URL" \
     LUCKYAGENT_BEHAVIOR_TOKEN="$BEHAVIOR_TOKEN" \
@@ -135,9 +137,15 @@ show_once() {
 click_button() {
   local label="$1" marker="$2"
   local before after attempt
+  for attempt in $(seq 1 20); do
+    if grep -q "behavior-e2e page-loaded=1" /tmp/desktop.log 2>/dev/null; then
+      break
+    fi
+    sleep 0.5
+  done
   before=$(grep -c "$marker" /tmp/desktop.log || true)
   printf '%s\n' "$label" > /tmp/behavior-e2e-click
-  for attempt in $(seq 1 20); do
+  for attempt in $(seq 1 24); do
     sleep 0.5
     after=$(grep -c "$marker" /tmp/desktop.log || true)
     if [ "$after" -gt "$before" ]; then

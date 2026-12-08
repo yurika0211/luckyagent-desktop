@@ -67,6 +67,9 @@ fn main() {
                 return;
             };
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                if std::env::var("LUCKYAGENT_BEHAVIOR_E2E").ok().as_deref() == Some("1") {
+                    eprintln!("behavior-e2e page-loaded=1");
+                }
                 // The web bundle reads window.luckyDesktop on first paint.
                 // Started runs before that script, so the bridge has to land
                 // on Finished and the page has to read it again.
@@ -153,9 +156,17 @@ fn main() {
                                 continue;
                             }
                             let _ = std::fs::write(path, "");
+                            inject_bridge(&click);
+                            let _ = click.eval("window.dispatchEvent(new Event('lucky-desktop-ready'))");
                             let quoted = serde_json::to_string(label).unwrap_or_else(|_| "\"\"".to_string());
+                            let diag = click.clone();
+                            let diag_label = label.to_string();
+                            let _ = diag.eval_with_callback(
+                                "(function(){ return JSON.stringify({ ready: document.readyState, hasBridge: !!(window.luckyDesktop && window.luckyDesktop.authorizeOwnFocus), hasChip: !!document.querySelector('button.status-chip'), buttons: document.querySelectorAll('button').length }); })()",
+                                move |raw| eprintln!("behavior-e2e click-diag label={diag_label} state={raw}"),
+                            );
                             let script = format!(
-                                "(function(){{var want={quoted};function find(){{var nodes=document.querySelectorAll('button');for(var i=0;i<nodes.length;i++){{if((nodes[i].textContent||'').trim()===want)return nodes[i];}}return null;}}var tries=0;function attempt(){{var found=find();if(found&&!found.disabled){{found.click();return;}}if(tries===0){{var chip=document.querySelector('button.status-chip');if(chip)chip.click();}}tries++;if(tries<15)setTimeout(attempt,100);}}attempt();}})()"
+                                "(function(){{var want={quoted};function find(){{var nodes=document.querySelectorAll('button');for(var i=0;i<nodes.length;i++){{if((nodes[i].textContent||'').trim()===want)return nodes[i];}}return null;}}var tries=0;function attempt(){{var found=find();if(found&&!found.disabled){{found.click();return;}}if(tries===0||tries===10){{var chip=document.querySelector('button.status-chip');if(chip)chip.click();}}tries++;if(tries<40)setTimeout(attempt,100);}}attempt();}})()"
                             );
                             let _ = click.eval(script);
                         }
