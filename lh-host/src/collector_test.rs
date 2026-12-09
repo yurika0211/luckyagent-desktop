@@ -192,7 +192,7 @@ fn main_window_focus_callback_requires_authorization() {
 
 #[test]
 fn foreground_app_and_window_title_stay_unavailable() {
-    let collector = Collector::new("x11", true);
+    let collector = Collector::new("wayland", false);
     collector.authorize(SourceKind::ForegroundApp);
     collector.authorize(SourceKind::WindowTitle);
     let report = collector.report();
@@ -243,14 +243,22 @@ fn wayland_without_a_title_protocol_is_unavailable() {
 }
 
 #[test]
-fn x11_window_title_is_unavailable_until_implemented() {
+fn x11_foreground_app_and_window_title_require_explicit_grant() {
     let collector = Collector::new("x11", false);
-    let generation = collector.authorize(SourceKind::WindowTitle);
-    let report = collector.report();
-    assert_eq!(report.x11.kind, SourceKind::ForegroundApp);
-    assert!(!report.x11.available);
-    assert!(report.x11.to_string().contains("unavailable"));
-    assert!(!collector.allows(SourceKind::WindowTitle, generation));
+    let before = collector.report();
+    assert_eq!(before.x11.kind, SourceKind::ForegroundApp);
+    assert!(before.x11.available);
+    assert!(!before.x11.authorized);
+    assert!(!collector.allows(SourceKind::ForegroundApp, 1));
+    assert!(!collector.allows(SourceKind::WindowTitle, 1));
+
+    let fg_gen = collector.authorize(SourceKind::ForegroundApp);
+    let wt_gen = collector.authorize(SourceKind::WindowTitle);
+    assert!(collector.allows(SourceKind::ForegroundApp, fg_gen));
+    assert!(collector.allows(SourceKind::WindowTitle, wt_gen));
+    let after = collector.report();
+    assert!(after.x11.authorized);
+    assert!(after.wayland.authorized);
 }
 
 #[test]
@@ -263,9 +271,9 @@ fn default_all_off_records_nothing_and_reports_generation_zero() {
     assert!(!report.own_focus.authorized);
     assert!(!report.own_focus.paused);
     assert_eq!(report.own_focus.generation, 0);
-    assert!(!report.x11.available);
+    assert!(report.x11.available);
     assert!(!report.x11.authorized);
-    assert!(!report.wayland.available);
+    assert!(report.wayland.available);
     assert!(!report.wayland.authorized);
     assert!(!collector.note_own_focus(true));
     assert!(collector.pending_own_focus().is_empty());
@@ -378,10 +386,9 @@ fn wayland_title_and_x11_foreground_app_explicitly_report_unavailable_with_reaso
 
     let x11 = Collector::new("x11", false).report();
     assert_eq!(x11.x11.kind, SourceKind::ForegroundApp);
-    assert!(!x11.x11.available);
-    assert!(!x11.x11.reason.trim().is_empty());
-    assert!(x11.x11.reason.contains("unavailable"));
+    assert!(x11.x11.available);
+    assert!(!x11.x11.authorized);
     assert_eq!(x11.wayland.kind, SourceKind::WindowTitle);
-    assert!(!x11.wayland.available);
-    assert!(!x11.wayland.reason.trim().is_empty());
+    assert!(x11.wayland.available);
+    assert!(!x11.wayland.authorized);
 }

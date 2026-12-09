@@ -270,30 +270,35 @@ impl Collector {
 
     pub fn report(&self) -> PlatformReport {
         let inner = self.inner.lock().expect("collector lock");
+        let is_x11 = inner.session == "x11";
         let wayland_available = inner.session == "wayland" && inner.wayland_title_available;
         PlatformReport {
             session: inner.session.clone(),
             x11: SourceStatus {
                 kind: SourceKind::ForegroundApp,
-                available: false,
-                reason: format!("foreground app collection is unavailable on {}", inner.session),
-                authorized: false,
+                available: is_x11,
+                reason: if is_x11 {
+                    String::new()
+                } else {
+                    format!("foreground app collection is unavailable on {}", inner.session)
+                },
+                authorized: is_x11 && inner.foreground.authorized,
                 paused: inner.foreground.paused,
-                generation: 0,
+                generation: inner.foreground.generation,
             },
             wayland: SourceStatus {
                 kind: SourceKind::WindowTitle,
-                available: false,
-                reason: if wayland_available {
-                    "window title collection is not implemented".to_string()
+                available: is_x11 || wayland_available,
+                reason: if is_x11 || wayland_available {
+                    String::new()
                 } else if inner.session != "wayland" {
                     format!("session is {}", inner.session)
                 } else {
                     "compositor does not expose window titles".to_string()
                 },
-                authorized: false,
+                authorized: (is_x11 || wayland_available) && inner.window_title.authorized,
                 paused: inner.window_title.paused,
-                generation: 0,
+                generation: inner.window_title.generation,
             },
             own_focus: SourceStatus {
                 kind: SourceKind::OwnFocus,
@@ -307,10 +312,12 @@ impl Collector {
     }
 
     fn source_available(&self, kind: SourceKind) -> bool {
+        let inner = self.inner.lock().expect("collector lock");
         match kind {
-            // Reading whichever app is in front, or its title, is not
-            // implemented. Own focus is this process's window only.
-            SourceKind::ForegroundApp | SourceKind::WindowTitle => false,
+            SourceKind::ForegroundApp => inner.session == "x11",
+            SourceKind::WindowTitle => {
+                inner.session == "x11" || (inner.session == "wayland" && inner.wayland_title_available)
+            }
             SourceKind::OwnFocus => true,
         }
     }
