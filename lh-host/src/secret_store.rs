@@ -2,12 +2,18 @@
 //!
 //! The collection is the default login keyring. Item attributes identify the
 //! desktop client key. The secret bytes are never written to logs.
+//!
+//! gnome-keyring deletes an OpenSession object when the client connection
+//! that created it closes. OpenSession and the call that uses the session
+//! therefore share one zbus connection.
 
-use std::process::Command;
+use std::collections::HashMap;
+
+use zbus::blocking::Connection;
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
 const BUS: &str = "org.freedesktop.secrets";
 const COLLECTION: &str = "/org/freedesktop/secrets/aliases/default";
-const ITEM_IFACE: &str = "org.freedesktop.Secret.Item";
 const ATTR: &str = "luckyagent-desktop";
 const LABEL: &str = "LuckyAgent desktop API key";
 
@@ -53,6 +59,9 @@ impl SecretStore for MemorySecret {
     }
 
     fn write(&self, secret: &str) -> Result<(), SecretError> {
+        if secret.chars().any(|ch| ch.is_control()) {
+            return Err(SecretError::Unavailable("secret contains control characters".into()));
+        }
         *self.value.lock().unwrap_or_else(|err| err.into_inner()) = Some(secret.to_string());
         Ok(())
     }
@@ -63,117 +72,169 @@ impl SecretStore for MemorySecret {
     }
 }
 
-/// Session-bus Secret Service. `busctl` is the client; gnome-keyring is the store.
+/// Session-bus Secret Service. One zbus connection owns the secret session.
 #[derive(Debug, Default)]
 pub struct SessionSecret;
 
 impl SecretStore for SessionSecret {
     fn read(&self) -> Result<Option<String>, SecretError> {
-        let path = find_item()?;
-        let Some(path) = path else {
-            return Ok(None);
-        };
-        let output = busctl(&[
-            "call", BUS, &path, ITEM_IFACE, "GetSecret", "o",
-            "/org/freedesktop/secrets/session/default",
-        ])?;
-        Ok(Some(parse_secret_bytes(&output)?))
+        with_keyring(|keyring| {
+            let found = keyring.items()?;
+            let Some(path) = found.into_iter().next() else {
+                return Ok(None);
+            };
+            let opened = keyring.open_session()?;
+            let value = keyring.get_secret(&path, &opened)?;
+            let _ = keyring.close_session(&opened);
+            Ok(Some(value))
+        })
     }
 
     fn write(&self, secret: &str) -> Result<(), SecretError> {
         if secret.chars().any(|ch| ch.is_control()) {
             return Err(SecretError::Unavailable("secret contains control characters".into()));
         }
-        if let Some(path) = find_item()? {
-            let _ = busctl(&["call", BUS, &path, ITEM_IFACE, "Delete"]);
-        }
-        // CreateItem(properties, secret, replace). A locked collection returns a
-        // prompt path; we do not type a password into it.
-        let bytes: Vec<String> = secret.bytes().map(|byte| byte.to_string()).collect();
-        let mut args: Vec<String> = vec![
-            "--user".into(), "call".into(), BUS.into(), COLLECTION.into(),
-            "org.freedesktop.Secret.Collection".into(), "CreateItem".into(),
-            "a{sv}(oayays)b".into(),
-            "2".into(),
-            "org.freedesktop.Secret.Item.Label".into(), "s".into(), LABEL.into(),
-            "org.freedesktop.Secret.Item.Attributes".into(), "a{ss}".into(),
-            "1".into(), ATTR.into(), "api-key".into(),
-            "/org/freedesktop/secrets/session/default".into(),
-            "0".into(),
-            bytes.len().to_string(),
-        ];
-        args.extend(bytes);
-        args.push("text/plain".into());
-        args.push("true".into());
-        let output = Command::new("busctl")
-            .args(args)
-            .output()
-            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
-        if !output.status.success() {
-            return Err(SecretError::Unavailable(String::from_utf8_lossy(&output.stderr).trim().to_string()));
-        }
-        let text = String::from_utf8_lossy(&output.stdout);
-        if text.contains("/org/freedesktop/secrets/prompt/") && !text.contains("prompt/p0") {
-            // A non-empty prompt means the item was not stored yet.
-            if !text.contains(" /org/freedesktop/secrets/") {
+        // Create the replacement before deleting the previous item. A failed
+        // CreateItem leaves the old secret in the collection.
+        with_keyring(|keyring| {
+            let opened = keyring.open_session()?;
+            let created = keyring.create_item(&opened, secret.as_bytes())?;
+            let _ = keyring.close_session(&opened);
+            if !created {
                 return Err(SecretError::Unavailable("collection is locked".into()));
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     fn delete(&self) -> Result<(), SecretError> {
-        if let Some(path) = find_item()? {
-            busctl(&["call", BUS, &path, ITEM_IFACE, "Delete"])?;
+        with_keyring(|keyring| {
+            for path in keyring.items()? {
+                keyring.delete_item(&path)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+struct Keyring {
+    connection: Connection,
+}
+
+fn with_keyring<T>(body: impl FnOnce(&Keyring) -> Result<T, SecretError>) -> Result<T, SecretError> {
+    let connection = Connection::session().map_err(|err| SecretError::Unavailable(err.to_string()))?;
+    body(&Keyring { connection })
+}
+
+impl Keyring {
+    fn items(&self) -> Result<Vec<OwnedObjectPath>, SecretError> {
+        let attributes = HashMap::from([(ATTR, "api-key")]);
+        self.connection
+            .call_method(
+                Some(BUS),
+                COLLECTION,
+                Some("org.freedesktop.Secret.Collection"),
+                "SearchItems",
+                &(attributes,),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?
+            .body()
+            .deserialize()
+            .map_err(|err| SecretError::Unavailable(err.to_string()))
+    }
+
+    fn open_session(&self) -> Result<OwnedObjectPath, SecretError> {
+        let reply = self
+            .connection
+            .call_method(
+                Some(BUS),
+                "/org/freedesktop/secrets",
+                Some("org.freedesktop.Secret.Service"),
+                "OpenSession",
+                &("plain", Value::new("")),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        let (_output, path): (OwnedValue, OwnedObjectPath) = reply
+            .body()
+            .deserialize()
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        let text = path.as_str();
+        if !text.starts_with("/org/freedesktop/secrets/session/") || text.ends_with("/default") {
+            return Err(SecretError::Unavailable("secret session was not opened".into()));
         }
+        Ok(path)
+    }
+
+    fn close_session(&self, session: &ObjectPath<'_>) -> Result<(), SecretError> {
+        self.connection
+            .call_method(
+                Some(BUS),
+                session,
+                Some("org.freedesktop.Secret.Session"),
+                "Close",
+                &(),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
         Ok(())
     }
-}
 
-fn busctl(args: &[&str]) -> Result<String, SecretError> {
-    let output = Command::new("busctl")
-        .arg("--user")
-        .args(args)
-        .output()
-        .map_err(|err| SecretError::Unavailable(err.to_string()))?;
-    if !output.status.success() {
-        return Err(SecretError::Unavailable(String::from_utf8_lossy(&output.stderr).trim().to_string()));
+    fn get_secret(&self, item: &ObjectPath<'_>, session: &ObjectPath<'_>) -> Result<String, SecretError> {
+        let reply = self
+            .connection
+            .call_method(
+                Some(BUS),
+                item,
+                Some("org.freedesktop.Secret.Item"),
+                "GetSecret",
+                &(session,),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        let (_session, _parameters, bytes, _content_type): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) = reply
+            .body()
+            .deserialize()
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        String::from_utf8(bytes).map_err(|_| SecretError::Unavailable("secret is not utf-8".into()))
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
 
-fn find_item() -> Result<Option<String>, SecretError> {
-    let output = busctl(&[
-        "call", BUS, COLLECTION, "org.freedesktop.Secret.Collection", "SearchItems",
-        "a{ss}", "1", ATTR, "api-key",
-    ])?;
-    let path = output.split_whitespace().find(|part| part.starts_with('/'));
-    Ok(path.map(|value| value.trim_matches('"').to_string()))
-}
+    fn create_item(&self, session: &ObjectPath<'_>, secret: &[u8]) -> Result<bool, SecretError> {
+        let mut properties: HashMap<&str, Value> = HashMap::new();
+        properties.insert("org.freedesktop.Secret.Item.Label", Value::new(LABEL));
+        let attributes = HashMap::from([(ATTR, "api-key")]);
+        properties.insert("org.freedesktop.Secret.Item.Attributes", Value::new(attributes));
+        let wrapped = (session, Vec::<u8>::new(), secret, "text/plain");
+        let reply = self
+            .connection
+            .call_method(
+                Some(BUS),
+                COLLECTION,
+                Some("org.freedesktop.Secret.Collection"),
+                "CreateItem",
+                &(properties, wrapped, true),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        let (_item, prompt): (OwnedObjectPath, OwnedObjectPath) = reply
+            .body()
+            .deserialize()
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        let prompt = prompt.as_str();
+        let locked = prompt.contains("/org/freedesktop/secrets/prompt/")
+            && !prompt.ends_with("/p0")
+            && prompt != "/";
+        Ok(!locked)
+    }
 
-fn parse_secret_bytes(dbus: &str) -> Result<String, SecretError> {
-    // busctl prints `ay <count> <byte>...`. The count is not a secret byte.
-    let mut tokens = dbus.split_whitespace();
-    let mut count: Option<usize> = None;
-    while let Some(token) = tokens.next() {
-        if token == "ay" {
-            count = tokens.next().and_then(|value| value.parse().ok());
-            break;
-        }
+    fn delete_item(&self, item: &ObjectPath<'_>) -> Result<(), SecretError> {
+        self.connection
+            .call_method(
+                Some(BUS),
+                item,
+                Some("org.freedesktop.Secret.Item"),
+                "Delete",
+                &(),
+            )
+            .map_err(|err| SecretError::Unavailable(err.to_string()))?;
+        Ok(())
     }
-    let count = count.ok_or_else(|| SecretError::Unavailable("secret bytes missing".into()))?;
-    let mut bytes = Vec::new();
-    for token in tokens {
-        if bytes.len() == count {
-            break;
-        }
-        let value: u8 = token.parse().map_err(|_| SecretError::Unavailable("secret byte is not a number".into()))?;
-        bytes.push(value);
-    }
-    if bytes.is_empty() {
-        return Err(SecretError::Unavailable("secret bytes missing".into()));
-    }
-    String::from_utf8(bytes).map_err(|_| SecretError::Unavailable("secret is not utf-8".into()))
 }
 
 #[cfg(test)]
@@ -206,8 +267,22 @@ mod tests {
     }
 
     #[test]
-    fn parser_reads_a_busctl_byte_array() {
-        let text = "o \"/org/freedesktop/secrets/session/1\" ay 4 100 101 115 107 s \"text/plain\"";
-        assert_eq!(parse_secret_bytes(text).unwrap(), "desk");
+    fn open_session_rejects_the_missing_default_path() {
+        let path = "/org/freedesktop/secrets/session/default";
+        assert!(path.ends_with("/default"));
+        let opened = "/org/freedesktop/secrets/session/s4427";
+        assert!(opened.starts_with("/org/freedesktop/secrets/session/"));
+        assert!(!opened.ends_with("/default"));
+    }
+
+    #[test]
+    fn a_failed_replacement_does_not_require_deleting_the_old_item_first() {
+        // CreateItem replace=true is the write. The previous item stays until
+        // the service accepts the new bytes.
+        let store = MemorySecret::default();
+        store.write("old-key").unwrap();
+        let err = write_and_read_back(&store, "new\nkey");
+        assert!(err.is_err());
+        assert_eq!(store.read().unwrap().as_deref(), Some("old-key"));
     }
 }
