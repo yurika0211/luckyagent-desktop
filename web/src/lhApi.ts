@@ -426,3 +426,60 @@ export async function ackCronDelivery(fetchRuntime: FetchRuntime, deliveryId: st
   await call(fetchRuntime, `/v1/cron/results/deliveries/${seg(deliveryId)}/ack`, 'ack cron delivery', post({ device_id: deviceId }));
 }
 
+// ---------- proactive behavior recommendations ----------
+
+export type ProactiveRecommendationItem = {
+  RecommendationID: string;
+  ScopeID: string;
+  TaskID: string;
+  SessionID: string;
+  ResultRef: string;
+  SafeTitle: string;
+  SafeSummary: string;
+  State: string;
+};
+
+export type ProactiveDeliveryClaimItem = {
+  RecommendationID: string;
+  ScopeID: string;
+  DeviceID: string;
+  ClaimToken: string;
+  State: string;
+};
+
+export function fetchProactiveRecommendations(fetchRuntime: FetchRuntime, deviceId: string) {
+  const q = new URLSearchParams({ device_id: deviceId });
+  return call<{ scope_id?: string; recommendations?: ProactiveRecommendationItem[]; claims?: ProactiveDeliveryClaimItem[] }>(
+    fetchRuntime,
+    `/v1/proactive/recommendations?${q}`,
+    'proactive recommendations',
+  );
+}
+
+export function claimProactiveRecommendation(fetchRuntime: FetchRuntime, recommendationId: string, deviceId: string) {
+  return call<{ claimed: boolean; claim: ProactiveDeliveryClaimItem }>(
+    fetchRuntime,
+    '/v1/proactive/recommendations/claim',
+    'claim proactive recommendation',
+    post({ recommendation_id: recommendationId, device_id: deviceId }),
+  );
+}
+
+export function ackProactiveRecommendation(fetchRuntime: FetchRuntime, recommendationId: string, deviceId: string, claimToken: string) {
+  return call<{ acked: boolean; already_acked: boolean }>(
+    fetchRuntime,
+    '/v1/proactive/recommendations/ack',
+    'ack proactive recommendation',
+    post({ recommendation_id: recommendationId, device_id: deviceId, claim_token: claimToken }),
+  );
+}
+
+export function markSessionViewed(fetchRuntime: FetchRuntime, sessionId: string) {
+  return call<{ session_id: string; viewed: boolean }>(
+    fetchRuntime,
+    `/v1/sessions/${seg(sessionId)}/viewed`,
+    'mark session viewed',
+    post({}),
+  );
+}
+

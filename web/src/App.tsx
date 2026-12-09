@@ -32,15 +32,28 @@ import { Background } from './components/Background';
 import { ModelSwitch } from './components/ModelSwitch';
 import { ContextPanel, ContextUsageButton } from './components/ContextPanel';
 import { CollectionAuthPanel } from './components/CollectionAuthPanel';
+import { ProactiveBanner } from './components/ProactiveBanner';
+import {
+  type ClaimedRecommendation,
+  commitDisplayAndAck,
+  dismissRecommendationBanner,
+  openRecommendationSession,
+  reconcilePendingAcks,
+  selectVisibleBanners,
+} from './proactiveBanner';
 import {
   ackCronDelivery,
+  ackProactiveRecommendation,
+  claimProactiveRecommendation,
   compactSession,
   expandDraft,
+  fetchProactiveRecommendations,
   getModelEffort,
   getSoul,
   inspectContext,
   listApprovals,
   listModels,
+  markSessionViewed,
   pendingCronResults,
   registerCronDevice,
   resolveApproval,
@@ -912,7 +925,60 @@ export function App() {
     registerCronDevice(fetchRuntime, deviceId, 'desktop')
       .then(() => (cancelled ? undefined : poll()))
       .catch((error) => pushActivity('error', '定时任务结果没有注册', String(error)));
-    const timer = window.setInterval(() => void poll(), 60_000);
+    const proactiveClient = {
+      ackDelivery: async (rec: { recommendationId: string; scopeId: string; deviceId: string; claimToken: string }) => {
+        await ackProactiveRecommendation(fetchRuntime, rec.recommendationId, rec.deviceId, rec.claimToken);
+      },
+      markSessionViewed: async (sessionId: string) => {
+        await markSessionViewed(fetchRuntime, sessionId);
+      },
+    };
+    const pollProactive = async () => {
+      try {
+        await reconcilePendingAcks(deviceId, proactiveClient, localStorage);
+        const data = await fetchProactiveRecommendations(fetchRuntime, deviceId);
+        const claimsByRec = new Map((data.claims || []).map((c) => [c.RecommendationID, c]));
+        const claimedItems: ClaimedRecommendation[] = [];
+        for (const rec of data.recommendations || []) {
+          if (cancelled) return;
+          let claim = claimsByRec.get(rec.RecommendationID);
+          if (!claim && rec.State === 'eligible') {
+            try {
+              const res = await claimProactiveRecommendation(fetchRuntime, rec.RecommendationID, deviceId);
+              if (res.claimed) claim = res.claim;
+            } catch {
+              continue;
+            }
+          }
+          if (!claim) continue;
+          const item: ClaimedRecommendation = {
+            recommendationId: rec.RecommendationID,
+            scopeId: rec.ScopeID,
+            deviceId: claim.DeviceID,
+            claimToken: claim.ClaimToken,
+            safeTitle: rec.SafeTitle,
+            safeSummary: rec.SafeSummary,
+            sessionId: rec.SessionID,
+            state: claim.State === 'acked' ? 'acked' : claim.State === 'unknown' ? 'unknown' : 'claimed',
+          };
+          claimedItems.push(item);
+        }
+        const visible = selectVisibleBanners(claimedItems, deviceId, localStorage);
+        if (!cancelled) setProactiveBanners(visible);
+        for (const item of visible) {
+          if (item.state === 'claimed') {
+            await commitDisplayAndAck(item, proactiveClient, localStorage);
+          }
+        }
+      } catch {
+        // Ignore transient poll errors; next interval retries.
+      }
+    };
+    void pollProactive();
+    const timer = window.setInterval(() => {
+      void poll();
+      void pollProactive();
+    }, 60_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -927,6 +993,7 @@ export function App() {
     return commands.filter((spec) => spec.name.startsWith(commandQuery)).slice(0, 8);
   }, [commandQuery, commands]);
   const activeSession = sessions.find((item) => item.id === session);
+  const [proactiveBanners, setProactiveBanners] = useState<ClaimedRecommendation[]>([]);
   const chatTitle = activeSession?.title || session || DEFAULT_SESSION;
 
   function pushBubble(role: Bubble['role'], title: string, body: string, meta?: string, attachments?: Bubble['attachments']): string {
@@ -2875,6 +2942,27 @@ export function App() {
             onDragLeave={handleChatDragLeave}
             onDrop={handleChatDrop}
           >
+            <ProactiveBanner
+              items={proactiveBanners}
+              onOpenSession={(item) => {
+                void openRecommendationSession(
+                  item,
+                  {
+                    ackDelivery: async () => {},
+                    markSessionViewed: async (sessionId) => {
+                      await markSessionViewed(fetchRuntime, sessionId);
+                    },
+                  },
+                  (sessionId) => {
+                    void loadSessionHistory(sessionId);
+                  },
+                );
+              }}
+              onDismiss={(item) => {
+                dismissRecommendationBanner(item, localStorage);
+                setProactiveBanners((prev) => prev.filter((p) => p.recommendationId !== item.recommendationId));
+              }}
+            />
             <div
               className="thread"
               ref={streamRef}
