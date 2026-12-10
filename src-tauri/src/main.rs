@@ -60,7 +60,11 @@ fn main() {
             authorize_own_window_focus,
             pause_own_window_focus,
             resume_own_window_focus,
-            revoke_own_window_focus
+            revoke_own_window_focus,
+            authorize_behavior_source,
+            pause_behavior_source,
+            resume_behavior_source,
+            revoke_behavior_source
         ])
         .on_page_load(|webview, payload| {
             let Some(window) = webview.app_handle().get_webview_window(webview.label()) else {
@@ -372,86 +376,58 @@ fn json_reason(value: &serde_json::Value, fallback: &str) -> String {
         .to_string()
 }
 
-impl lh_host::collector::GrantClient for RuntimeGrant {
-    fn authorize_own_focus(&self) -> Result<u64, String> {
-        let payload = self.post_json(
-            "/behavior/grant",
-            r#"{"source":"own_focus","device_id":"desktop","confirm":true}"#,
-        )?;
+impl RuntimeGrant {
+    fn parse_source(source: &str) -> Result<lh_host::collector::SourceKind, String> {
+        match source.trim() {
+            "own_focus" => Ok(lh_host::collector::SourceKind::OwnFocus),
+            "foreground_app" => Ok(lh_host::collector::SourceKind::ForegroundApp),
+            "window_title" => Ok(lh_host::collector::SourceKind::WindowTitle),
+            other => Err(format!("unsupported behavior source: {}", other)),
+        }
+    }
+
+    fn grant_action(&self, source: &str, action_fields: &str, expected_flag: &str, err_msg: &str) -> Result<u64, String> {
+        let body = format!(r#"{{"source":{},"device_id":"desktop",{}}}"#, json_string(source), action_fields);
+        let payload = self.post_json("/behavior/grant", &body)?;
         let value = parse_json_payload(&payload)?;
         let generation = value.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
-        let authorized = value
-            .get("authorized")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        if !authorized || generation == 0 {
-            return Err(json_reason(&value, "runtime refused the focus grant"));
+        let flag = value.get(expected_flag).and_then(|v| v.as_bool()).unwrap_or(false);
+        if !flag || generation == 0 {
+            return Err(json_reason(&value, err_msg));
         }
         Ok(generation)
+    }
+
+    fn current_source(&self, source: &str) -> Result<(u64, bool, bool), String> {
+        let body = format!(r#"{{"source":{},"device_id":"desktop"}}"#, json_string(source));
+        let payload = self.post_json("/behavior/grant/status", &body)?;
+        let value = parse_json_payload(&payload)?;
+        let generation = value.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
+        let authorized = value.get("authorized").and_then(|v| v.as_bool()).unwrap_or(false);
+        let paused = value.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+        Ok((generation, authorized && generation > 0 && !paused, paused && generation > 0))
+    }
+}
+
+impl lh_host::collector::GrantClient for RuntimeGrant {
+    fn authorize_own_focus(&self) -> Result<u64, String> {
+        self.grant_action("own_focus", r#""confirm":true"#, "authorized", "runtime refused the focus grant")
     }
 
     fn pause_own_focus(&self) -> Result<u64, String> {
-        let payload = self.post_json(
-            "/behavior/grant",
-            r#"{"source":"own_focus","device_id":"desktop","pause":true}"#,
-        )?;
-        let value = parse_json_payload(&payload)?;
-        let generation = value.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
-        let paused = value.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
-        if !paused || generation == 0 {
-            return Err(json_reason(&value, "runtime refused the pause"));
-        }
-        Ok(generation)
+        self.grant_action("own_focus", r#""pause":true"#, "paused", "runtime refused the pause")
     }
 
     fn resume_own_focus(&self) -> Result<u64, String> {
-        let payload = self.post_json(
-            "/behavior/grant",
-            r#"{"source":"own_focus","device_id":"desktop","resume":true}"#,
-        )?;
-        let value = parse_json_payload(&payload)?;
-        let generation = value.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
-        let authorized = value
-            .get("authorized")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let paused = value.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
-        if !authorized || paused || generation == 0 {
-            return Err(json_reason(&value, "runtime refused the resume"));
-        }
-        Ok(generation)
+        self.grant_action("own_focus", r#""resume":true"#, "authorized", "runtime refused the resume")
     }
 
     fn revoke_own_focus(&self) -> Result<u64, String> {
-        let payload = self.post_json(
-            "/behavior/grant",
-            r#"{"source":"own_focus","device_id":"desktop","confirm":true,"revoke":true}"#,
-        )?;
-        let value = parse_json_payload(&payload)?;
-        let generation = value.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
-        let revoked = value
-            .get("revoked")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        if !revoked || generation == 0 {
-            return Err(json_reason(&value, "runtime refused the revoke"));
-        }
-        Ok(generation)
+        self.grant_action("own_focus", r#""confirm":true,"revoke":true"#, "revoked", "runtime refused the revoke")
     }
 
     fn current_own_focus(&self) -> Result<(u64, bool, bool), String> {
-        let payload = self.post_json(
-            "/behavior/grant/status",
-            r#"{"source":"own_focus","device_id":"desktop"}"#,
-        )?;
-        let value = parse_json_payload(&payload)?;
-        let generation = value.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
-        let authorized = value
-            .get("authorized")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let paused = value.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
-        Ok((generation, authorized && generation > 0 && !paused, paused && generation > 0))
+        self.current_source("own_focus")
     }
 
     fn submit_focus(&self, event: &lh_host::collector::FocusEvent) -> Result<(), String> {
@@ -495,13 +471,14 @@ fn get_collection_status(
     state: tauri::State<'_, HostState>,
 ) -> lh_host::collector::PlatformReport {
     let client = session_grant(&state);
-    if let Ok((generation, authorized, paused)) = client.current_own_focus() {
-        state.focus.apply_runtime_grant(
-            lh_host::collector::SourceKind::OwnFocus,
-            generation,
-            authorized,
-            paused,
-        );
+    for kind in [
+        lh_host::collector::SourceKind::OwnFocus,
+        lh_host::collector::SourceKind::ForegroundApp,
+        lh_host::collector::SourceKind::WindowTitle,
+    ] {
+        if let Ok((generation, authorized, paused)) = client.current_source(kind.as_str()) {
+            state.focus.apply_runtime_grant(kind, generation, authorized, paused);
+        }
     }
     state.focus.report()
 }
@@ -572,6 +549,42 @@ fn revoke_own_window_focus(state: tauri::State<'_, HostState>) -> Result<u64, St
         false,
         false,
     );
+    Ok(generation)
+}
+
+#[tauri::command]
+fn authorize_behavior_source(source: String, state: tauri::State<'_, HostState>) -> Result<u64, String> {
+    let kind = RuntimeGrant::parse_source(&source)?;
+    let client = session_grant(&state);
+    let generation = client.grant_action(kind.as_str(), r#""confirm":true"#, "authorized", "runtime refused grant")?;
+    state.focus.apply_runtime_grant(kind, generation, true, false);
+    Ok(generation)
+}
+
+#[tauri::command]
+fn pause_behavior_source(source: String, state: tauri::State<'_, HostState>) -> Result<u64, String> {
+    let kind = RuntimeGrant::parse_source(&source)?;
+    let client = session_grant(&state);
+    let generation = client.grant_action(kind.as_str(), r#""pause":true"#, "paused", "runtime refused pause")?;
+    state.focus.apply_runtime_grant(kind, generation, false, true);
+    Ok(generation)
+}
+
+#[tauri::command]
+fn resume_behavior_source(source: String, state: tauri::State<'_, HostState>) -> Result<u64, String> {
+    let kind = RuntimeGrant::parse_source(&source)?;
+    let client = session_grant(&state);
+    let generation = client.grant_action(kind.as_str(), r#""resume":true"#, "authorized", "runtime refused resume")?;
+    state.focus.apply_runtime_grant(kind, generation, true, false);
+    Ok(generation)
+}
+
+#[tauri::command]
+fn revoke_behavior_source(source: String, state: tauri::State<'_, HostState>) -> Result<u64, String> {
+    let kind = RuntimeGrant::parse_source(&source)?;
+    let client = session_grant(&state);
+    let generation = client.grant_action(kind.as_str(), r#""confirm":true,"revoke":true"#, "revoked", "runtime refused revoke")?;
+    state.focus.apply_runtime_grant(kind, generation, false, false);
     Ok(generation)
 }
 
